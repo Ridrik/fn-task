@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <new>
 #include <span>
 #include <tuple>
@@ -80,22 +81,22 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
             if constexpr (Indirection) {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **static_cast<PayloadType**>(s))
+                               **std::start_lifetime_as<PayloadType*>(s))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **static_cast<PayloadType**>(s))
+                               **std::start_lifetime_as<PayloadType*>(s))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
             } else {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *static_cast<PayloadType*>(s))
+                               *std::start_lifetime_as<PayloadType>(s))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *static_cast<PayloadType*>(s))
+                               *std::start_lifetime_as<PayloadType>(s))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
@@ -146,21 +147,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*static_cast<PayloadType*>(s))
+                        return std::move(*std::start_lifetime_as<PayloadType>(s))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *static_cast<PayloadType*>(s))
+                                   *std::start_lifetime_as<PayloadType>(s))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**static_cast<PayloadType**>(s))
+                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **static_cast<PayloadType**>(s))
+                                   **std::start_lifetime_as<PayloadType*>(s))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -171,21 +172,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      CallArgTag<decltype(std::forward<Args>(args))>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*static_cast<PayloadType*>(s))
+                        return std::move(*std::start_lifetime_as<PayloadType>(s))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *static_cast<PayloadType*>(s))
+                                   *std::start_lifetime_as<PayloadType>(s))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**static_cast<PayloadType**>(s))
+                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **static_cast<PayloadType**>(s))
+                                   **std::start_lifetime_as<PayloadType*>(s))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -232,21 +233,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*static_cast<PayloadType*>(s))
+                        return std::move(*std::start_lifetime_as<PayloadType>(s))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *static_cast<PayloadType*>(s))
+                                   *std::start_lifetime_as<PayloadType>(s))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**static_cast<PayloadType**>(s))
+                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **static_cast<PayloadType**>(s))
+                                   **std::start_lifetime_as<PayloadType*>(s))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -256,21 +257,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Args...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*static_cast<PayloadType*>(s))
+                        return std::move(*std::start_lifetime_as<PayloadType>(s))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *static_cast<PayloadType*>(s))
+                                   *std::start_lifetime_as<PayloadType>(s))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**static_cast<PayloadType**>(s))
+                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **static_cast<PayloadType**>(s))
+                                   **std::start_lifetime_as<PayloadType*>(s))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -291,28 +292,26 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
         };
     }
 
-    FORCE_INLINE Ret operator()(this auto&& self, Args... args) {
+    FORCE_INLINE Ret operator()(Args... args) const noexcept(IsNoExcept) {
         if constexpr (size == 0) {
-            return (const_cast<Task&>(self)).storage_.invoker(std::forward<Args>(args)...);
+            return static_cast<const Task&>(*this).storage_.invoker(std::forward<Args>(args)...);
         } else {
-            return (const_cast<Task&>(self))
-                .storage_.invoker(
-                    static_cast<void*>((const_cast<Task&>(self)).storage_.data.data()),
-                    std::forward<Args>(args)...);
+            return static_cast<const Task&>(*this).storage_.invoker(
+                static_cast<void*>(static_cast<const Task&>(*this).storage_.data.data()),
+                std::forward<Args>(args)...);
         }
     }
 
-    FORCE_INLINE Ret invoke(this auto&& self, Args... args) {
-        if ((static_cast<Task>(self)).storage_ == nullptr) {
+    FORCE_INLINE Ret invoke(Args... args) const {
+        if ((static_cast<Task>(static_cast<const Task&>(*this))).storage_ == nullptr) {
             throw std::bad_function_call();
         }
         if constexpr (size == 0) {
-            return (static_cast<Task>(self)).storage_.invoker(std::forward<Args>(args)...);
+            return static_cast<const Task&>(*this).storage_.invoker(std::forward<Args>(args)...);
         } else {
-            return (static_cast<Task>(self))
-                .storage_.invoker(
-                    static_cast<void*>((static_cast<Task>(self)).storage_.data.data()),
-                    std::forward<Args>(args)...);
+            return static_cast<const Task&>(*this).storage_.invoker(
+                static_cast<void*>(static_cast<const Task&>(*this).storage_.data.data()),
+                std::forward<Args>(args)...);
         }
     }
 };
@@ -420,7 +419,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
         }
         manager = other.manager;
         if (manager != nullptr) {
-            manager(op, static_cast<void*>(const_cast<std::byte*>(other.data.data())), data.data());
+            manager(op, static_cast<void*>(other.data.data()), data.data());
         }
     }
 
