@@ -906,12 +906,25 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         TaskTypeDeductor<DeductorSettings{settings}, TaskBuilderRefFilterT<settings.ref, Ft, true>,
                          TaskBuilderRefFilterT<settings.ref, BoundArgs>...>;
 
+    /**
+     * @brief Specifies the signature of the subconsequent fn::Task or fn::NamedTask. It must be
+     * convertible from the deduced signature
+     *
+     * @return Updated Task Builder
+     */
     template <typename NewSignature>
     FORCE_INLINE constexpr auto withSignature() && noexcept {
         return TaskBuilder<settings.template withSignature<NewSignature>(), Ft, BoundArgs...>{
             std::move(transitPayload)};
     }
 
+    /**
+     * @brief Specifies the inline storage (in bytes) of the subconsequent fn::Task
+     *
+     * @tparam N - new inline size, in bytes
+     *
+     * @return Updated Task Builder
+     */
     template <std::size_t N>
         requires(!kNamedTaskBuilder)
     FORCE_INLINE constexpr auto withInlineSize() && noexcept {
@@ -919,6 +932,13 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
             std::move(transitPayload)};
     }
 
+    /**
+     * @brief Specifies the alignment of the storage of the subconsequent fn::Task
+     *
+     * @tparam N - new alignment
+     *
+     * @return Updated Task Builder
+     */
     template <std::size_t N>
         requires(!kNamedTaskBuilder && N != 0 && std::has_single_bit(N))
     FORCE_INLINE constexpr auto withAlignment() && noexcept {
@@ -926,32 +946,71 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
             std::move(transitPayload)};
     }
 
+    /**
+     * @brief Makes a subconsequent fn::Task to be of non-trivial type. Only relevant if the type is
+     * deduced to be trivial
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto makeNonTrivial() && noexcept
         requires(!kNamedTaskBuilder)
     {
         return TaskBuilder<settings.makeNonTrivial(), Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Enables a subconsequent fn::Task with heap policy enabled, allowing arguments to
+     * exceed inline storage in size by storing them on the heap
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto allowHeap() && noexcept
         requires(!kNamedTaskBuilder)
     {
         return TaskBuilder<settings.allowHeap(), Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Makes a subconsequent fn::Task move-only (non-copyable)
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto moveOnly() && noexcept
         requires(!kNamedTaskBuilder)
     {
         return TaskBuilder<settings.moveOnly(), Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Forces all bound arguments to bind to the front of the inner-given callable. The
+     * remaining arguments of the inner callable will therefore be deduced into the input arguments
+     * of the task signature.
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto bindFront() && noexcept {
         return TaskBuilder<settings.bindFront(), Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Forces all bound arguments to bind to the back of the inner-given callable. The
+     * remaining front arguments of the callable will therefore be deduced into the input arguments
+     * of the task signature.
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto bindBack() && noexcept {
         return TaskBuilder<settings.bindBack(), Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Binds each given Bound argument to a corresponding index of the inner-given callable
+     *
+     * @tparam Is Pack of index to bind each given bound argument. Must match number of bound
+     * arguments.
+     *
+     * @return Updated Task Builder
+     */
     template <std::size_t... Is>
         requires(sizeof...(Is) > 0 && sizeof...(Is) == sizeof...(BoundArgs))
     FORCE_INLINE constexpr auto bindTo() && noexcept {
@@ -959,6 +1018,13 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
             std::move(transitPayload)};
     }
 
+    /**
+     * @brief Binds all given Bound arguments from the given Start Index on the inner callable
+     *
+     * @tparam StartIdx The starting index in which the ordered binding applies
+     *
+     * @return Updated Task Builder
+     */
     template <std::size_t StartIdx>
     FORCE_INLINE constexpr auto bindFrom() && noexcept {
         return [this]<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -967,6 +1033,12 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         }(std::make_index_sequence<sizeof...(BoundArgs)>{});
     }
 
+    /**
+     * @brief After this, a subconsequent build fn::Task or fn::NamedTask will store all given
+     * lvalue-references as lvalue-references, as opposed to its decayed type (i.e by value)
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto byRef() && noexcept {
         auto&& args = std::move(transitPayload.args);
         static constexpr bool kIgnoreRefWrapperRValueConversion{true};
@@ -986,6 +1058,12 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         }
     }
 
+    /**
+     * @brief After this, a subconsequent build fn::Task or fn::NamedTask will store all given
+     * lvalue-references as const lvalue-references, as opposed to its decayed type (i.e by value)
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto byCRef() && noexcept {
         auto&& args = std::move(transitPayload.args);
         static constexpr bool kIgnoreRefWrapperRValueConversion{true};
@@ -1005,12 +1083,26 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         }
     }
 
+    /**
+     * @brief Sets settings with the input settings, ensuring that a subconsequent fn::Task or
+     * fn::NamedTask are built with them
+     *
+     * @tparam newSettings
+     * @return Updated Task Builder
+     */
     template <auto newSettings>
         requires(IsDeductorSettings<newSettings>::value)
     FORCE_INLINE constexpr auto withSettings() && noexcept {
         return TaskBuilder<newSettings, Ft, BoundArgs...>{std::move(transitPayload)};
     }
 
+    /**
+     * @brief Sets settings of the corresponding template-input fn::Task, ensuring that a
+     * subconsequent built fn::Task has the same type
+     *
+     * @tparam T fn::Task type
+     * @return Updated Task Builder
+     */
     template <typename T>
     FORCE_INLINE constexpr auto like() && noexcept
         requires(!kNamedTaskBuilder && IsTask<std::remove_cvref_t<T>>::value)
@@ -1032,12 +1124,27 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         return TaskBuilder<tmp.getSettings(), Ft, BoundArgs...>{std::move(tmp.transitPayload)};
     }
 
+    /**
+     * @brief Sets settings of the corresponding input fn::Task, ensuring that a subconsequent built
+     * fn::Task has the same type
+     *
+     * @return Updated Task Builder
+     */
     FORCE_INLINE constexpr auto like(const auto& task) && noexcept
         requires(!kNamedTaskBuilder && IsTask<std::remove_cvref_t<decltype(task)>>::value)
     {
         return std::move(*this).template like<decltype(task)>();
     }
 
+    /**
+     * @brief Builds a fn::NamedTask from stored temporary arguments and deduced or requested
+     * template options.
+     *
+     * @note If the given arguments (and possible requested settings) cannot be deduced into a
+     * valid fn::NamedTask, this call will fail at compilation.
+     *
+     * @return fn::NamedTask<...>
+     */
     FORCE_INLINE constexpr auto build() && noexcept
         requires kNamedTaskBuilder
     {
@@ -1068,6 +1175,15 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         }
     }
 
+    /**
+     * @brief Builds a fn::Task from stored temporary arguments and deduced or requested template
+     * options.
+     *
+     * @note If the given arguments (and possible requested settings) cannot be deduced into a
+     * valid fn::Task, this call will fail at compilation.
+     *
+     * @return fn::Task<...>
+     */
     FORCE_INLINE constexpr auto build() && noexcept
         requires(!kNamedTaskBuilder)
     {

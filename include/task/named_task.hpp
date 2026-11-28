@@ -249,6 +249,11 @@ NamedTask(F&&, BoundArgs&&...)
                                            std::decay_t<BoundArgs>...>::Signature,
                  Binder<>{}, std::decay_t<F>, std::decay_t<BoundArgs>...>;
 
+/**
+ * @brief Converts a given callable into a raw function pointer
+ *
+ * @return Function pointer
+ */
 template <typename F>
     requires(
         requires {
@@ -263,6 +268,11 @@ FORCE_INLINE auto toFuncPtr(F&& f) {
         std::forward<F>(f)};
 }
 
+/**
+ * @brief Converts a given constant callable into a raw function pointer
+ *
+ * @return Function pointer
+ */
 template <auto F>
     requires(
         requires {
@@ -276,6 +286,16 @@ FORCE_INLINE auto toFuncPtr() {
         typename FunctionTraits<std::decay_t<std::unwrap_reference_t<decltype(F)>>>::func_ptr>(F);
 }
 
+/**
+ * @brief Creates a blueprint for a fn::NamedTask, storing a callable and possible Bound arguments
+ * in-transit (as references), and deducting the type of fn::Task.
+ *
+ * @warning This function must always be used in a single chain expression that ends with build()
+ * method, which creates the fn::NamedTask. Without it, returning into a named variable will render
+ * it invalid for post calls.
+ *
+ * @return NamedTask Builder
+ */
 template <auto settings = NamedDeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires(IsNamedDeductorSettings<settings>::value)
 FORCE_INLINE constexpr auto buildNamedTask(F&& f, BoundArgs&&... args) {
@@ -283,17 +303,47 @@ FORCE_INLINE constexpr auto buildNamedTask(F&& f, BoundArgs&&... args) {
                                                   std::forward<BoundArgs>(args)...};
 }
 
+/**
+ * @brief Creates a blueprint for a fn::NamedTask, storing a constant callable and possible Bound
+ * arguments in-transit (as references), and deducting the type of fn::Task.
+ *
+ * @warning This function must always be used in a single chain expression that ends with build()
+ * method, which creates the fn::NamedTask. Without it, returning into a named variable will render
+ * it invalid for post calls.
+ *
+ * @return NamedTask Builder
+ */
 template <auto F, auto settings = NamedDeductorSettings<void>{}, typename... BoundArgs>
 FORCE_INLINE constexpr auto buildNamedTask(BoundArgs&&... args) {
     return TaskBuilder<settings, FunctionTag<F>, BoundArgs...>{std::forward<BoundArgs>(args)...};
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a callable and optional bound arguments. The type and
+ * binding can be deduced automatically (bind back is attempted before bind front), as well as
+ * overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto settings = NamedDeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires(IsNamedDeductorSettings<settings>::value)
 FORCE_INLINE auto makeNamedTask(F&& f, BoundArgs&&... args) {
     return buildNamedTask(std::forward<F>(f), std::forward<BoundArgs>(args)...).build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a constant callable and optional bound arguments. The type
+ * and binding can be deduced automatically (bind back is attempted before bind front), as well as
+ * overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto F, auto settings = NamedDeductorSettings<void>{}, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeNamedTask(BoundArgs&&... args) {
     return buildNamedTask<F, settings>(std::forward<BoundArgs>(args)...).build();
@@ -302,6 +352,17 @@ FORCE_INLINE constexpr auto makeNamedTask(BoundArgs&&... args) {
 template <typename T>
 concept ErasableToPointer = requires(T t) { static_cast<void*>(t); };
 
+/**
+ * @brief Given a callable and an argument, creates a fn::NamedTask of a function pointer and a
+ * void* argument, mimicking a lambda that would take a 'this' pointer, while providing a stable
+ * type across Tasks. The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto settings = NamedDeductorSettings<>{}, typename F, typename BoundArg>
     requires(
         requires {
@@ -319,6 +380,17 @@ FORCE_INLINE auto makeThisTask(F&& f, BoundArg&& arg)
         .build();
 }
 
+/**
+ * @brief Given a constant callable and an argument, creates a fn::NamedTask of a function pointer
+ * and a void* argument, mimicking a lambda that would take a 'this' pointer, while providing a
+ * stable type across Tasks. The type and binding can be deduced automatically (bind back is
+ * attempted before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto F, auto settings = NamedDeductorSettings<>{}, typename BoundArg>
     requires(
         requires {
@@ -335,6 +407,15 @@ FORCE_INLINE auto makeThisTask(BoundArg&& arg)
         .build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a callable and optional bound arguments which will bind to
+ * its front. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildNamedTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto settings = NamedDeductorSettings<void>{}>
     requires(IsNamedDeductorSettings<settings>::value)
 FORCE_INLINE auto bindFrontNamedTask(auto&& f, auto&&... args)
@@ -346,6 +427,15 @@ FORCE_INLINE auto bindFrontNamedTask(auto&& f, auto&&... args)
         .build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a callable and optional bound arguments which will bind to
+ * its back. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildNamedTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto settings = NamedDeductorSettings<void>{}>
     requires(IsNamedDeductorSettings<settings>::value)
 FORCE_INLINE auto bindBackNamedTask(auto&& f, auto&&... args) {
@@ -355,16 +445,47 @@ FORCE_INLINE auto bindBackNamedTask(auto&& f, auto&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a constant callable and optional bound arguments which
+ * will bind to its front. The type is deduced automatically but can be overriden given custom
+ * settings.
+ *
+ * @note If other settings are desired, consider buildNamedTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto F, auto settings = NamedDeductorSettings<void>{}>
 FORCE_INLINE auto bindFrontNamedTask(auto&&... args) {
     return buildNamedTask<F, settings>(std::forward<decltype(args)>(args)...).bindFront().build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a constant callable and optional bound arguments which
+ * will bind to its back. The type is deduced automatically but can be overriden given custom
+ * settings.
+ *
+ * @note If other settings are desired, consider buildNamedTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto F, auto settings = NamedDeductorSettings<void>{}>
 FORCE_INLINE auto bindBackNamedTask(auto&&... args) {
     return buildNamedTask<F, settings>(std::forward<decltype(args)>(args)...).bindBack().build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a callable and optional bound arguments. The resulting
+ * task will store by reference any provided lvalue-referencing argument (otherwise, it is still
+ * stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto settings = NamedDeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires(IsNamedDeductorSettings<settings>::value)
 FORCE_INLINE auto makeRefNamedTask(F&& f, BoundArgs&&... args) {
@@ -373,10 +494,57 @@ FORCE_INLINE auto makeRefNamedTask(F&& f, BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::NamedTask, taking a callable and optional bound arguments. The resulting
+ * task will store by constant reference any provided lvalue-referencing argument (otherwise, it is
+ * still stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
+template <auto settings = NamedDeductorSettings<void>{}, typename F, typename... BoundArgs>
+    requires(IsNamedDeductorSettings<settings>::value)
+FORCE_INLINE auto makeCRefNamedTask(F&& f, BoundArgs&&... args) {
+    return buildNamedTask<settings>(std::forward<F>(f), std::forward<BoundArgs>(args)...)
+        .byCRef()
+        .build();
+}
+
+/**
+ * @brief Creates a fn::NamedTask, taking a constant callable and optional bound arguments. The
+ * resulting task will store by reference any provided lvalue-referencing argument (otherwise, it is
+ * still stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
 template <auto F, auto settings = NamedDeductorSettings<void>{}, typename... BoundArgs>
     requires HasFunctionTraits<std::decay_t<std::unwrap_reference<decltype(F)>>>
 FORCE_INLINE auto makeRefNamedTask(BoundArgs&&... args) {
     return buildNamedTask<F, settings>(std::forward<decltype(args)>(args)...).byRef().build();
+}
+
+/**
+ * @brief Creates a fn::NamedTask, taking a constant callable and optional bound arguments. The
+ * resulting task will store by constant reference any provided lvalue-referencing argument
+ * (otherwise, it is still stored by value). The type and binding can be deduced automatically (bind
+ * back is preferred before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildNamedTask() for better and smooth control
+ * over all options.
+ *
+ * @return fn::NamedTask
+ */
+template <auto F, auto settings = NamedDeductorSettings<void>{}, typename... BoundArgs>
+    requires HasFunctionTraits<std::decay_t<std::unwrap_reference<decltype(F)>>>
+FORCE_INLINE auto makeCRefNamedTask(BoundArgs&&... args) {
+    return buildNamedTask<F, settings>(std::forward<decltype(args)>(args)...).byCRef().build();
 }
 
 }  // namespace fn

@@ -1690,6 +1690,16 @@ Task(RefTag, F&&, BoundArgs&&...) -> Task<
     TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
                      TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kAlignment>;
 
+/**
+ * @brief Creates a blueprint for a fn::Task, storing a callable and possible Bound arguments
+ * in-transit (as references), and deducting the type of fn::Task.
+ *
+ * @warning This function must always be used in a single chain expression that ends with build()
+ * method, which creates the fn::Task. Without it, returning into a named variable will render it
+ * invalid for post calls.
+ *
+ * @return Task Builder
+ */
 template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires(IsDeductorSettings<settings>::value &&
              (!IsTask<TaskBuilderRefFilterT<RefQualifier::kNone, F>>::value ||
@@ -1699,6 +1709,16 @@ FORCE_INLINE constexpr auto buildTask(F&& f, BoundArgs&&... args) {
                                                   std::forward<BoundArgs>(args)...};
 }
 
+/**
+ * @brief Creates a blueprint for a fn::Task from a given fn::Task, and storing it in transit for
+ * the post-construction via build() method.
+ *
+ * @warning This function must always be used in a single chain expression that ends with build()
+ * method, which creates the fn::Task. Without it, returning into a named variable will render it
+ * invalid for post calls.
+ *
+ * @return Task Builder
+ */
 template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires(IsDeductorSettings<settings>::value && IsTask<std::decay_t<F>>::value)
 FORCE_INLINE constexpr auto buildTask(F&& f) {
@@ -1714,22 +1734,60 @@ FORCE_INLINE constexpr auto buildTask(F&& f) {
     return TaskBuilder<kSettings, F, BoundArgs...>{std::forward<F>(f)};
 }
 
+/**
+ * @brief Creates a blueprint for a fn::Task, taking a constant-callable and storing possible Bound
+ * arguments in-transit (as references), and deducting the type of fn::Task.
+ *
+ * @warning This function must always be used in a single chain expression that ends with build()
+ * method, which creates the fn::Task. Without it, returning into a named variable will render it
+ * invalid for post calls.
+ *
+ * @return Task Builder
+ */
 template <auto F, auto settings = DeductorSettings<void>{}, typename... BoundArgs>
 FORCE_INLINE constexpr auto buildTask(BoundArgs&&... args) {
     return TaskBuilder<settings, FunctionTag<F>, BoundArgs...>{std::forward<BoundArgs>(args)...};
 }
 
+/**
+ * @brief Creates a fn::Task, taking a callable and optional bound arguments. The type and binding
+ * can be deduced automatically (bind back is attempted before bind front), as well as overriding
+ * by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires IsDeductorSettings<settings>::value
 FORCE_INLINE constexpr auto makeTask(F&& f, BoundArgs&&... args) {
     return buildTask<settings>(std::forward<F>(f), std::forward<BoundArgs>(args)...).build();
 }
 
+/**
+ * @brief Creates a fn::Task, taking a constant callable and optional bound arguments. The type and
+ * binding can be deduced automatically  (bind back is attempted before bind front), as well as
+ * overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto F, auto settings = DeductorSettings<void>{}, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeTask(BoundArgs&&... args) {
     return buildTask<F, settings>(std::forward<BoundArgs>(args)...).build();
 }
 
+/**
+ * @brief Creates a fn::Task with a given Signature, taking a callable and optional bound arguments.
+ * The type and binding are deduced automatically (bind back is attempted before bind front).
+ *
+ * @note For better control of settings, consider buildTask() instead
+ *
+ * @return fn::Task
+ */
 template <typename Signature, typename F, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeTask(F&& f, BoundArgs&&... args) {
     return buildTask(std::forward<F>(f), std::forward<BoundArgs>(args)...)
@@ -1737,6 +1795,15 @@ FORCE_INLINE constexpr auto makeTask(F&& f, BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task with a given Signature, taking a constant callable and optional bound
+ * arguments. The type and binding are deduced automatically (bind back is attempted before bind
+ * front).
+ *
+ * @note For better control of settings, consider buildTask() instead
+ *
+ * @return fn::Task
+ */
 template <typename Signature, auto F, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeTask(BoundArgs&&... args) {
     return buildTask<F>(std::forward<BoundArgs>(args)...)
@@ -1744,68 +1811,80 @@ FORCE_INLINE constexpr auto makeTask(BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task, taking a callable and optional bound arguments which will bind to its
+ * front. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildTask() for better and smooth control over all
+ * options.
+ *
+ * @return fn::Task
+ */
+template <auto settings = DeductorSettings<void>{}>
 FORCE_INLINE auto bindFrontTask(auto&& f, auto&&... args)
     requires(sizeof...(args) > 0 || !IsNamedTask<std::decay_t<decltype(f)>>::value)
 {
-    return buildTask(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
+    return buildTask<settings>(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
         .bindFront()
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task, taking a callable and optional bound arguments which will bind to its
+ * back. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildTask() for better and smooth control over all
+ * options.
+ *
+ * @return fn::Task
+ */
+template <auto settings = DeductorSettings<void>{}>
 FORCE_INLINE auto bindBackTask(auto&& f, auto&&... args)
     requires(sizeof...(args) > 0 || !IsNamedTask<std::decay_t<decltype(f)>>::value)
 {
-    return buildTask(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
+    return buildTask<settings>(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
         .bindBack()
         .build();
 }
 
-template <typename Sig>
-FORCE_INLINE auto bindFrontTask(auto&& f, auto&&... args)
-    requires(sizeof...(args) > 0 || !IsNamedTask<std::decay_t<decltype(f)>>::value)
-{
-    return buildTask(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
-        .bindFront()
-        .template withSignature<Sig>()
-        .build();
-}
-
-template <typename Sig>
-FORCE_INLINE auto bindBackTask(auto&& f, auto&&... args)
-    requires(sizeof...(args) > 0 || !IsNamedTask<std::decay_t<decltype(f)>>::value)
-{
-    return buildTask(std::forward<decltype(f)>(f), std::forward<decltype(args)>(args)...)
-        .bindBack()
-        .template withSignature<Sig>()
-        .build();
-}
-
-template <auto F>
+/**
+ * @brief Creates a fn::Task, taking a constant callable and optional bound arguments which will
+ * bind to its front. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildTask() for better and smooth control over all
+ * options.
+ *
+ * @return fn::Task
+ */
+template <auto F, auto settings = DeductorSettings<void>{}>
 FORCE_INLINE auto bindFrontTask(auto&&... args) {
-    return buildTask<F>(std::forward<decltype(args)>(args)...).bindFront().build();
+    return buildTask<F, settings>(std::forward<decltype(args)>(args)...).bindFront().build();
 }
 
-template <auto F>
+/**
+ * @brief Creates a fn::Task, taking a constant callable and optional bound arguments which will
+ * bind to its back. The type is deduced automatically but can be overriden given custom settings.
+ *
+ * @note If other settings are desired, consider buildTask() for better and smooth control over all
+ * options.
+ *
+ * @return fn::Task
+ */
+template <auto F, auto settings = DeductorSettings<void>{}>
 FORCE_INLINE auto bindBackTask(auto&&... args) {
-    return buildTask<F>(std::forward<decltype(args)>(args)...).bindBack().build();
+    return buildTask<F, settings>(std::forward<decltype(args)>(args)...).bindBack().build();
 }
 
-template <typename Sig, auto F>
-FORCE_INLINE auto bindFrontTask(auto&&... args) {
-    return buildTask<F>(std::forward<decltype(args)>(args)...)
-        .bindFront()
-        .template withSignature<Sig>()
-        .build();
-}
-
-template <typename Sig, auto F>
-FORCE_INLINE auto bindBackTask(auto&&... args) {
-    return buildTask<F>(std::forward<decltype(args)>(args)...)
-        .bindBack()
-        .template withSignature<Sig>()
-        .build();
-}
-
+/**
+ * @brief Creates a fn::Task with heap enabled, taking a callable and optional bound arguments. The
+ * type and binding can be deduced automatically (bind back is attempted before bind front), as well
+ * as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires IsDeductorSettings<settings>::value
 FORCE_INLINE constexpr auto makeFlexTask(F&& f, BoundArgs&&... args) {
@@ -1814,6 +1893,16 @@ FORCE_INLINE constexpr auto makeFlexTask(F&& f, BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task with heap enabled and with the target signature, taking a callable and
+ * optional bound arguments. The type and binding can be deduced automatically (bind back is
+ * preferred before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <typename Sig, typename F, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeFlexTask(F&& f, BoundArgs&&... args) {
     return buildTask<DeductorSettings<Sig>{}>(std::forward<F>(f),
@@ -1822,11 +1911,31 @@ FORCE_INLINE constexpr auto makeFlexTask(F&& f, BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task with heap enabled, taking a constant callable and optional bound
+ * arguments. The type and binding can be deduced automatically (bind back is attempted before bind
+ * front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto F, auto settings = DeductorSettings<void>{}, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeFlexTask(BoundArgs&&... args) {
     return buildTask<F, settings>(std::forward<decltype(args)>(args)...).allowHeap().build();
 }
 
+/**
+ * @brief Creates a fn::Task with heap enabled and with the target signature, taking a static
+ * callable and optional bound arguments. The type and binding can be deduced automatically (bind
+ * back is preferred before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <typename Sig, auto F, typename... BoundArgs>
 FORCE_INLINE constexpr auto makeFlexTask(BoundArgs&&... args) {
     return buildTask<F, DeductorSettings<Sig>{}>(std::forward<decltype(args)>(args)...)
@@ -1834,6 +1943,17 @@ FORCE_INLINE constexpr auto makeFlexTask(BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task, taking a callable and optional bound arguments. The resulting task
+ * will store by reference any provided lvalue-referencing argument (otherwise, it is still stored
+ * by value). The type and binding can be deduced automatically (bind back is attempted before bind
+ * front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
     requires IsDeductorSettings<settings>::value
 FORCE_INLINE constexpr auto makeRefTask(F&& f, BoundArgs&&... args) {
@@ -1842,10 +1962,57 @@ FORCE_INLINE constexpr auto makeRefTask(F&& f, BoundArgs&&... args) {
         .build();
 }
 
+/**
+ * @brief Creates a fn::Task, taking a callable and optional bound arguments. The resulting task
+ * will store by constant reference any provided lvalue-referencing argument (otherwise, it is still
+ * stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
+template <auto settings = DeductorSettings<void>{}, typename F, typename... BoundArgs>
+    requires IsDeductorSettings<settings>::value
+FORCE_INLINE constexpr auto makeCRefTask(F&& f, BoundArgs&&... args) {
+    return buildTask<settings>(std::forward<F>(f), std::forward<BoundArgs>(args)...)
+        .byCRef()
+        .build();
+}
+
+/**
+ * @brief Creates a fn::Task, taking a constant callable and optional bound arguments. The resulting
+ * task will store by reference any provided lvalue-referencing argument (otherwise, it is still
+ * stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
 template <auto F, auto settings = DeductorSettings<void>{}, typename... BoundArgs>
     requires IsDeductorSettings<settings>::value
 FORCE_INLINE constexpr auto makeRefTask(BoundArgs&&... args) {
     return buildTask<F, settings>(std::forward<BoundArgs>(args)...).byRef().build();
+}
+
+/**
+ * @brief Creates a fn::Task, taking a constant callable and optional bound arguments. The resulting
+ * task will store by constant reference any provided lvalue-referencing argument (otherwise, it is
+ * still stored by value). The type and binding can be deduced automatically (bind back is attempted
+ * before bind front), as well as overriding by the template settings
+ *
+ * @note While settings can be given here, consider buildTask() for better and smooth control over
+ * all options.
+ *
+ * @return fn::Task
+ */
+template <auto F, auto settings = DeductorSettings<void>{}, typename... BoundArgs>
+    requires IsDeductorSettings<settings>::value
+FORCE_INLINE constexpr auto makeCRefTask(BoundArgs&&... args) {
+    return buildTask<F, settings>(std::forward<BoundArgs>(args)...).byCRef().build();
 }
 
 }  // namespace fn
