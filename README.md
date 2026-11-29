@@ -29,7 +29,7 @@ include(FetchContent)
 FetchContent_Declare(
     task
     GIT_REPOSITORY [https://github.com/Ridrik/fn-task.git](https://github.com/Ridrik/fn-task.git)
-    GIT_TAG v1.5.2
+    GIT_TAG v1.5.3
 )
 FetchContent_MakeAvailable(task)
 

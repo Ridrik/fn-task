@@ -1,3 +1,10 @@
+## v1.5.3 - November 2026
+### Added
+- Added code documentation to factory builder and functions, as well as to `fn::Task` and `fn::NamedTask`
+### Updated
+- Simplified constructer code and removed obsolete constructors
+- Applied correctness on pointer conversion with `std::launder`
+
 ## v1.5.2 - November 2026
 ### Added
 - Factory bindFrom() method, allowing to bind all BoundArgs from a certain index on the given callable
