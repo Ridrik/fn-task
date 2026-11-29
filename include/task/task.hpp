@@ -292,6 +292,9 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
         };
     }
 
+    /*
+     * fn::Task invoker. Behaviour is undefined if no data has been constructed
+     */
     FORCE_INLINE Ret operator()(Args... args) const noexcept(IsNoExcept) {
         if constexpr (size == 0) {
             return static_cast<const Task&>(*this).storage_.invoker(std::forward<Args>(args)...);
@@ -302,6 +305,9 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
         }
     }
 
+    /*
+     * fn::Task invoker with validity check. Throws if no data has been constructed.
+     */
     FORCE_INLINE Ret invoke(Args... args) const {
         if ((static_cast<Task>(static_cast<const Task&>(*this))).storage_ == nullptr) {
             throw std::bad_function_call();
@@ -748,11 +754,12 @@ struct Storage<alignment, 0, Triviality::kNonTrivial, true, Signature> {
     }
 };
 
-template <typename Signature, Copyability cb = Copyability::kCopyable, InlineSize size = 16,
-          Triviality t = Triviality::kTrivial, bool Extended = false,
-          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t)>
-struct Task;
-
+/**
+ * @brief Type-erased, Bound and deferred Callable. Supports inline-only storage, move-only data,
+ * trivial type optimizations, and provides flexibility for Inline storage and Alignment. Signature
+ * supports constness, reference qualifiers and noexcept specifier.
+ *
+ */
 template <typename S, Copyability cb, InlineSize size, Triviality t, bool Extended, HeapPolicy hp,
           Alignment align>
 struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>, size> {
@@ -891,12 +898,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         return std::is_same_v<Signature, Sig>;
     }
 
-    template <typename R, typename... Args>
-        requires(sizeof...(Args) > 0)
-    [[nodiscard]] static constexpr auto matchesSignature() noexcept -> bool {
-        return Task::matchesSignature<R(Args...)>();
-    }
-
     [[nodiscard]] static constexpr auto isCopyable() noexcept -> bool {
         return kCopyable;
     }
@@ -921,10 +922,17 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         return kAllowHeap;
     }
 
+    /*
+     * @brief Returns whether the Task is invalid for invocation and no initialized payload is
+     * present.
+     */
     [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
         return storage_.invoker == nullptr;
     }
 
+    /*
+     * @brief Returns whether the Task has initialized payload and is valid for invocation.
+     */
     constexpr explicit operator bool() const noexcept {
         return storage_.invoker != nullptr;
     }
@@ -1058,12 +1066,19 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         return *this;
     }
 
+    /*
+     * @brief Swaps the given Tasks, transferring the payload between them.
+     */
     void swap(Task& other) noexcept {
         auto tmp = Task{std::move(other)};
         other = std::move(*this);
         (*this) = std::move(tmp);
     }
 
+    /*
+     * @brief Clears the Task, destructing any payload data and rendering the object invalid for
+     * invocation until assigned new data.
+     */
     Task& operator=(std::nullptr_t) {
         clear();
         return *this;
@@ -1085,56 +1100,12 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
 
     enum class ArgsOrder : std::uint8_t { kBack, kFront };
 
-    template <auto F, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/,
-                   BoundArgs&&... args)  // NOLINT
-        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                       template getInvoker<Binder<>{}, PayloadArgsT<F, BoundArgs...>, F,
-                                           std::decay_t<BoundArgs>...>()} {
-        using PayloadType = PayloadArgsT<F, BoundArgs...>;
-        if constexpr (!std::is_empty_v<PayloadType>) {
-            static_assert(PayloadNoRvalueRef<PayloadType>::value);
-            static_assert(
-                !kCopyable || std::is_copy_constructible_v<PayloadType>,
-                "Given payload is not copy constructible. Check types or create a unique task");
-            static_assert(
-                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-                "Given payload is not constructible, move constructible or destructible");
-            static_assert(
-                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                "storage (template option, or via FlexTask aliases)");
-            static_assert(alignof(PayloadType) <= align,
-                          "Alignment requirement too high for buffer. Increase template alignment");
-            if constexpr (kIsTrivial) {
-                static_assert(TrivialUse<PayloadType, cb>::value,
-                              "Payload needs to be trivially move & copy constructible, and "
-                              "trivially destructible to be allowed within a Trivial Task");
-            }
-            storage_.template doConstruct<PayloadType, hp, cb>();
-            if constexpr (sizeof(PayloadType) <= size) {
-                new (storage_.data.data()) PayloadType{{std::forward<BoundArgs>(args)...}};
-            } else {
-                static_assert(alignof(void*) <= align,
-                              "Alignment requirement too high to store heap pointer. Increase "
-                              "template alignment");
-                static_assert(kAllowHeap);
-                if constexpr (align <= alignof(std::max_align_t)) {
-                    void* heapPtr = ::operator new(sizeof(PayloadType));
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                } else {
-                    void* heapPtr =
-                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                }
-            }
-        }
-    }
-
+    /**
+     * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
+     * stored in a generic buffer and invoker pointer. The arguments must match the Signature and
+     * respect the Task's constraints. Binding of Bound arguments is follows the given binder
+     * object, either via back/front binding of manual index binding.
+     */
     template <auto F, Binder binder, typename... BoundArgs>
     constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BinderTag<binder> /*unused*/,
                    BoundArgs&&... args)  // NOLINT
@@ -1187,65 +1158,26 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         }
     }
 
-    template <typename... BoundArgs>
-    constexpr Task(auto&& f, BoundArgs&&... args)  // NOLINT
-        requires(!std::is_same_v<std::remove_cvref_t<decltype(f)>, RefTag> &&
-                 !IsBinderTagB<std::remove_cvref_t<decltype(f)>> &&
-                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
-                 (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
-        : storage_{
-              .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                  template getInvoker<Binder<>{}, PayloadDecayed<decltype(f), BoundArgs...>,
-                                      std::decay_t<decltype(f)>, std::decay_t<BoundArgs>...>()} {
-        using F = decltype(f);
-        using PayloadType = PayloadDecayed<F, BoundArgs...>;
-        static_assert(PayloadNoRvalueRef<PayloadType>::value);
-        static_assert(sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                      "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                      "storage (template option, or via FlexTask aliases)");
-        static_assert(alignof(PayloadType) <= align,
-                      "Alignment requirement too high for buffer. Increase template alignment");
-        static_assert(
-            !kCopyable || std::is_copy_constructible_v<PayloadType>,
-            "Given payload is not copy constructible. Check types or create a unique task");
-        static_assert(
-            std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-            "Given payload is not move constructible or destructible");
-        if constexpr (kIsTrivial) {
-            static_assert(TrivialUse<PayloadType, cb>::value,
-                          "Payload needs to be trivially move & copy constructible, and "
-                          "trivially destructible to be allowed within a Trivial Task");
-        }
-        storage_.template doConstruct<PayloadType, hp, cb>();
-        if constexpr (sizeof(PayloadType) <= size) {
-            new (storage_.data.data())
-                PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-        } else {
-            static_assert(kAllowHeap);
-            static_assert(alignof(void*) <= align,
-                          "Alignment requirement too high to store heap pointer. Increase "
-                          "template alignment");
-            if constexpr (align <= alignof(std::max_align_t)) {
-                void* heapPtr = ::operator new(sizeof(PayloadType));
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            } else {
-                void* heapPtr =
-                    ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            }
-        }
-    }
+    /**
+     * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
+     * stored in a generic buffer and invoker pointer. The arguments must match the Signature and
+     * respect the Task's constraints. Binding of Bound arguments is attempted first at the back of
+     * the callable, then at its front
+     */
+    template <auto F, typename... BoundArgs>
+    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/,
+                   BoundArgs&&... args)  // NOLINT
+        : Task{FunctionTag<F>{}, BinderTag<Binder<>{}>{}, std::forward<BoundArgs>(args)...} {}
 
+    /**
+     * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
+     * a generic buffer and invoker pointer. The arguments must match the Signature and respect the
+     * Task's constraints. Binding of Bound arguments is follows the given binder object, either via
+     * back/front binding of manual index binding.
+     */
     template <Binder binder, typename... BoundArgs>
     constexpr Task(BinderTag<binder> /*unused*/, auto&& f, BoundArgs&&... args)  // NOLINT
-        requires(!std::is_same_v<std::remove_cvref_t<decltype(f)>, RefTag> &&
-                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
+        requires(!IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
         : storage_{
               .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
@@ -1296,234 +1228,19 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         }
     }
 
-    template <typename F, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] RefTag /*unused*/, F&& f,
-                   BoundArgs&&... args)  // NOLINT
-        requires(!IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
-                 !IsBinderTagB<std::remove_cvref_t<decltype(f)>>)
-        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                       template getInvoker<Binder<>{}, PayloadImpl<F, BoundArgs...>, F,
-                                           BoundArgs...>()} {
-        static_assert(
-            (((std::is_lvalue_reference_v<decltype(args)> &&
-               std::is_lvalue_reference_v<BoundArgs>) ||
-              (!std::is_rvalue_reference_v<BoundArgs> && !std::is_lvalue_reference_v<BoundArgs> &&
-               std::is_rvalue_reference_v<decltype(args)>)) &&
-             ...));
-        using PayloadType = PayloadImpl<F, BoundArgs...>;
-        static_assert(PayloadNoRvalueRef<PayloadType>::value);
-        static_assert(sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                      "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                      "storage (template option, or via FlexTask aliases)");
-        static_assert(alignof(PayloadType) <= align,
-                      "Alignment requirement too high for buffer. Increase template alignment");
-        static_assert(
-            !kCopyable || std::is_copy_constructible_v<PayloadType>,
-            "Given payload is not copy constructible. Check types or create a unique task");
-        static_assert(
-            std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-            "Given payload is not constructible, move constructible or destructible");
-        if constexpr (kIsTrivial) {
-            static_assert(TrivialUse<PayloadType, cb>::value,
-                          "Payload needs to be trivially move & copy constructible, and "
-                          "trivially destructible to be allowed within a Trivial Task");
-        }
-        storage_.template doConstruct<PayloadType, hp, cb>();
-        if constexpr (sizeof(PayloadType) <= size) {
-            new (storage_.data.data())
-                PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-        } else {
-            static_assert(kAllowHeap);
-            static_assert(alignof(void*) <= align,
-                          "Alignment requirement too high to store heap pointer. Increase "
-                          "template alignment");
-            if constexpr (align <= alignof(std::max_align_t)) {
-                void* heapPtr = ::operator new(sizeof(PayloadType));
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            } else {
-                void* heapPtr =
-                    ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            }
-        }
-    }
-
-    template <Binder binder, typename F, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] RefTag /*unused*/, BinderTag<binder> /*unused*/, F&& f,
-                   BoundArgs&&... args)  // NOLINT
-        requires(!IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value)
-        : storage_{
-              .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                  template getInvoker<binder, PayloadImpl<F, BoundArgs...>, F, BoundArgs...>()} {
-        static_assert(
-            (((std::is_lvalue_reference_v<decltype(args)> &&
-               std::is_lvalue_reference_v<BoundArgs>) ||
-              (!std::is_rvalue_reference_v<BoundArgs> && !std::is_lvalue_reference_v<BoundArgs> &&
-               std::is_rvalue_reference_v<decltype(args)>)) &&
-             ...));
-        using PayloadType = PayloadImpl<F, BoundArgs...>;
-        static_assert(PayloadNoRvalueRef<PayloadType>::value);
-        static_assert(sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                      "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                      "storage (template option, or via FlexTask aliases)");
-        static_assert(alignof(PayloadType) <= align,
-                      "Alignment requirement too high for buffer. Increase template alignment");
-        static_assert(
-            !kCopyable || std::is_copy_constructible_v<PayloadType>,
-            "Given payload is not copy constructible. Check types or create a unique task");
-        static_assert(
-            std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-            "Given payload is not constructible, move constructible or destructible");
-        if constexpr (kIsTrivial) {
-            static_assert(TrivialUse<PayloadType, cb>::value,
-                          "Payload needs to be trivially move & copy constructible, and "
-                          "trivially destructible to be allowed within a Trivial Task");
-        }
-        storage_.template doConstruct<PayloadType, hp, cb>();
-        if constexpr (sizeof(PayloadType) <= size) {
-            new (storage_.data.data())
-                PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-        } else {
-            static_assert(kAllowHeap);
-            static_assert(alignof(void*) <= align,
-                          "Alignment requirement too high to store heap pointer. Increase "
-                          "template alignment");
-            if constexpr (align <= alignof(std::max_align_t)) {
-                void* heapPtr = ::operator new(sizeof(PayloadType));
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            } else {
-                void* heapPtr =
-                    ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
-            }
-        }
-    }
-
-    template <auto F, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] RefTag /*unused*/,  // NOLINT
-                   [[maybe_unused]] FunctionTag<F> /*unused*/,
-                   BoundArgs&&... args)  // NOLINT
-        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                       template getInvoker<Binder<>{}, PayloadImplArgs<F, BoundArgs...>, F,
-                                           BoundArgs...>()} {
-        static_assert(
-            (((std::is_lvalue_reference_v<decltype(args)> &&
-               std::is_lvalue_reference_v<BoundArgs>) ||
-              (!std::is_rvalue_reference_v<BoundArgs> && !std::is_lvalue_reference_v<BoundArgs> &&
-               std::is_rvalue_reference_v<decltype(args)>)) &&
-             ...));
-        using PayloadType = PayloadImplArgs<F, BoundArgs...>;
-        if constexpr (!std::is_empty_v<PayloadType>) {
-            static_assert(PayloadNoRvalueRef<PayloadType>::value);
-            static_assert(
-                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                "storage (template option, or via FlexTask aliases)");
-            static_assert(alignof(PayloadType) <= align,
-                          "Alignment requirement too high for buffer. Increase template alignment");
-            static_assert(
-                !kCopyable || std::is_copy_constructible_v<PayloadType>,
-                "Given payload is not copy constructible. Check types or create a unique task");
-            static_assert(
-                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-                "Given payload is not constructible, move constructible or destructible");
-            if constexpr (kIsTrivial) {
-                static_assert(TrivialUse<PayloadType, cb>::value,
-                              "Payload needs to be trivially move & copy constructible, and "
-                              "trivially destructible to be allowed within a Trivial Task");
-            }
-            storage_.template doConstruct<PayloadType, hp, cb>();
-            if constexpr (sizeof(PayloadType) <= size) {
-                new (storage_.data.data()) PayloadType{{std::forward<BoundArgs>(args)...}};
-            } else {
-                static_assert(kAllowHeap);
-                static_assert(alignof(void*) <= align,
-                              "Alignment requirement too high to store heap pointer. Increase "
-                              "template alignment");
-                if constexpr (align <= alignof(std::max_align_t)) {
-                    void* heapPtr = ::operator new(sizeof(PayloadType));
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                } else {
-                    void* heapPtr =
-                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                }
-            }
-        }
-    }
-
-    template <auto F, Binder binder, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] RefTag /*unused*/,  // NOLINT
-                   [[maybe_unused]] FunctionTag<F> /*unused*/, BinderTag<binder> /*unused*/,
-                   BoundArgs&&... args)  // NOLINT
-        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
-                       template getInvoker<binder, PayloadImplArgs<F, BoundArgs...>, F,
-                                           BoundArgs...>()} {
-        static_assert(
-            (((std::is_lvalue_reference_v<decltype(args)> &&
-               std::is_lvalue_reference_v<BoundArgs>) ||
-              (!std::is_rvalue_reference_v<BoundArgs> && !std::is_lvalue_reference_v<BoundArgs> &&
-               std::is_rvalue_reference_v<decltype(args)>)) &&
-             ...));
-        using PayloadType = PayloadImplArgs<F, BoundArgs...>;
-        if constexpr (!std::is_empty_v<PayloadType>) {
-            static_assert(PayloadNoRvalueRef<PayloadType>::value);
-            static_assert(
-                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                "storage (template option, or via FlexTask aliases)");
-            static_assert(alignof(PayloadType) <= align,
-                          "Alignment requirement too high for buffer. Increase template alignment");
-            static_assert(
-                !kCopyable || std::is_copy_constructible_v<PayloadType>,
-                "Given payload is not copy constructible. Check types or create a unique task");
-            static_assert(
-                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-                "Given payload is not constructible, move constructible or destructible");
-            if constexpr (kIsTrivial) {
-                static_assert(TrivialUse<PayloadType, cb>::value,
-                              "Payload needs to be trivially move & copy constructible, and "
-                              "trivially destructible to be allowed within a Trivial Task");
-            }
-            storage_.template doConstruct<PayloadType, hp, cb>();
-            if constexpr (sizeof(PayloadType) <= size) {
-                new (storage_.data.data()) PayloadType{{std::forward<BoundArgs>(args)...}};
-            } else {
-                static_assert(kAllowHeap);
-                static_assert(alignof(void*) <= align,
-                              "Alignment requirement too high to store heap pointer. Increase "
-                              "template alignment");
-                if constexpr (align <= alignof(std::max_align_t)) {
-                    void* heapPtr = ::operator new(sizeof(PayloadType));
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                } else {
-                    void* heapPtr =
-                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
-                }
-            }
-        }
-    }
+    /**
+     * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
+     * a generic buffer and invoker pointer. The arguments must match the Signature and respect the
+     * Task's constraints. Binding of Bound arguments is attempted first at the back of the
+     * callable, then at its front
+     */
+    template <typename... BoundArgs>
+    constexpr Task(auto&& f, BoundArgs&&... args)  // NOLINT
+        requires(!kIsBinderTag<std::decay_t<decltype(f)>> &&
+                 !IsFunctionTag<std::decay_t<decltype(f)>>::value &&
+                 (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
+        : Task{BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
+               std::forward<decltype(args)>(args)...} {}
 
     constexpr void clear() noexcept {
         storage_.invoker = nullptr;
@@ -1646,9 +1363,14 @@ Task(FunctionTag<F>, BoundArgs&&...) -> Task<
     TaskTypeDeductor<DeductorSettings<void>{}, FunctionTag<F>,
                      TaskBuilderRefFilterT<RefQualifier::kNone, BoundArgs>...>::kAlignment>;
 
+/*
+ * @brief Deduction guide for fn::Task. Returns a fn::Task, deducing its type based on the calling
+ * arguments.
+ *
+ */
 template <typename F, typename... BoundArgs>
     requires(
-        !std::is_same_v<F, RefTag> && !IsFunctionTag<F>::value &&
+        !IsFunctionTag<F>::value &&
         FunctionTraits<std::remove_reference_t<
             std::unwrap_reference_t<TaskBuilderRefFilterT<RefQualifier::kNone, F>>>>::kValid &&
         (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<F>>::value) &&
@@ -1667,28 +1389,6 @@ Task(F&&, BoundArgs&&...) -> Task<
     false, HeapPolicy::kDisallow,
     TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNone, F>,
                      TaskBuilderRefFilterT<RefQualifier::kNone, BoundArgs>...>::kAlignment>;
-
-template <typename F, typename... BoundArgs>
-    requires(
-        !IsFunctionTag<F>::value &&
-        FunctionTraits<std::remove_reference_t<
-            std::unwrap_reference_t<TaskBuilderRefFilterT<RefQualifier::kNonConst, F>>>>::kValid &&
-        TaskTypeDeductor<DeductorSettings<void>{},
-                         TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                         TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kIsValid)
-Task(RefTag, F&&, BoundArgs&&...) -> Task<
-    typename TaskTypeDeductor<DeductorSettings<void>{},
-                              TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                              BoundArgs...>::Signature,
-    TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                     TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kCopyable,
-    TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                     TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kPayloadSize,
-    TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                     TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kTriviality,
-    false, HeapPolicy::kDisallow,
-    TaskTypeDeductor<DeductorSettings<void>{}, TaskBuilderRefFilterT<RefQualifier::kNonConst, F>,
-                     TaskBuilderRefFilterT<RefQualifier::kNonConst, BoundArgs>...>::kAlignment>;
 
 /**
  * @brief Creates a blueprint for a fn::Task, storing a callable and possible Bound arguments
