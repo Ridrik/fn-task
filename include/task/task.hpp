@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <memory>
 #include <new>
 #include <span>
 #include <tuple>
@@ -27,7 +26,7 @@ template <Alignment alignment, InlineSize size, Triviality t, bool Extended = fa
           typename Signature = void()>
 struct Storage;
 
-template <typename Signature, typename Task = int, InlineSize size = 0, bool IsConst = false,
+template <typename Signature, typename Task = int, InlineSize size = 0U, bool IsConst = false,
           bool LVRef = false, bool RVRef = false, bool IsNoExcept = false>
 struct InvokerBuilder;
 
@@ -81,22 +80,22 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
             if constexpr (Indirection) {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **std::start_lifetime_as<PayloadType*>(s))
+                               **std::launder(static_cast<PayloadType**>(s)))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **std::start_lifetime_as<PayloadType*>(s))
+                               **std::launder(static_cast<PayloadType**>(s)))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
             } else {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *std::start_lifetime_as<PayloadType>(s))
+                               *std::launder(static_cast<PayloadType*>(s)))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *std::start_lifetime_as<PayloadType>(s))
+                               *std::launder(static_cast<PayloadType*>(s)))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
@@ -130,7 +129,8 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                     kInvocableVerifierV<Convert<F>,
                                         CallArgTag<decltype(std::forward<Args>(args))>...>,
                     "F is not callable with the provided arguments!");
-                return (*static_cast<PayloadType*>(s)).invoke(std::forward<Args>(args)...);
+                return (*std::launder(static_cast<PayloadType*>(s)))
+                    .invoke(std::forward<Args>(args)...);
             } else if constexpr (!kIsIndicelessBinder<binder>) {
                 using ArgsOrderTuple =
                     rebind_call_and_bound<std::tuple<CallArgTag<Args&&>...>,
@@ -147,21 +147,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -172,21 +172,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      CallArgTag<decltype(std::forward<Args>(args))>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -233,21 +233,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -257,21 +257,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Args...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -309,7 +309,7 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
      * fn::Task invoker with validity check. Throws if no data has been constructed.
      */
     FORCE_INLINE Ret invoke(Args... args) const {
-        if ((static_cast<Task>(static_cast<const Task&>(*this))).storage_ == nullptr) {
+        if ((static_cast<const Task&>(*this)).storage_.invoker == nullptr) {
             throw std::bad_function_call();
         }
         if constexpr (size == 0) {
@@ -333,7 +333,7 @@ struct InvokerBuilder<Signature, Task, size>
 template <Alignment alignment, InlineSize size, typename Signature>
     requires(size > 0)
 struct Storage<alignment, size, Triviality::kTrivial, true, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data{};
+    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
     InvokerBuilder<Signature>::Type invoker{nullptr};
 
     template <typename Payload, HeapPolicy /*hp*/ = HeapPolicy::kDisallow,
@@ -346,7 +346,7 @@ struct Storage<alignment, size, Triviality::kTrivial, true, Signature> {
 };
 
 template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0, Triviality::kTrivial, true, Signature> {
+struct Storage<alignment, 0U, Triviality::kTrivial, true, Signature> {
     InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
 
     template <typename Payload, HeapPolicy /*hp*/ = HeapPolicy::kDisallow,
@@ -361,7 +361,7 @@ struct Storage<alignment, 0, Triviality::kTrivial, true, Signature> {
 template <Alignment alignment, InlineSize size, typename Signature>
     requires(size > 0)
 struct Storage<alignment, size, Triviality::kTrivial, false, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data{};
+    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
     InvokerBuilder<Signature>::Type invoker{nullptr};
 
     template <typename Payload, HeapPolicy /*hp*/, Copyability /*cp*/ = Copyability::kCopyable>
@@ -373,7 +373,7 @@ struct Storage<alignment, size, Triviality::kTrivial, false, Signature> {
 };
 
 template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0, Triviality::kTrivial, false, Signature> {
+struct Storage<alignment, 0U, Triviality::kTrivial, false, Signature> {
     InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
 
     template <typename Payload, HeapPolicy hp = HeapPolicy::kDisallow,
@@ -388,7 +388,7 @@ struct Storage<alignment, 0, Triviality::kTrivial, false, Signature> {
 template <Alignment alignment, InlineSize size, typename Signature>
     requires(size > 0)
 struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data{};
+    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
     InvokerBuilder<Signature>::Type invoker{nullptr};
     void (*manager)(Op op, void* src, void* dst){nullptr};
 
@@ -597,7 +597,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
 };
 
 template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0, Triviality::kNonTrivial, false, Signature> {
+struct Storage<alignment, 0U, Triviality::kNonTrivial, false, Signature> {
     InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
@@ -610,7 +610,7 @@ struct Storage<alignment, 0, Triviality::kNonTrivial, false, Signature> {
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, 0, Triviality::kNonTrivial, false, SigOther>& /*other*/) {
+        const Storage<alignment, 0U, Triviality::kNonTrivial, false, SigOther>& /*other*/) {
         static_assert(op == Op::kClone || op == Op::kAssign);
     }
 
@@ -725,19 +725,19 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature> {
 };
 
 template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0, Triviality::kNonTrivial, true, Signature> {
+struct Storage<alignment, 0U, Triviality::kNonTrivial, true, Signature> {
     InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        Storage<alignment, 0, Triviality::kNonTrivial, true, SigOther>&&
+        Storage<alignment, 0U, Triviality::kNonTrivial, true, SigOther>&&
         /*other*/) noexcept {  // NOLINT
         static_assert(op == Op::kMove || op == Op::kMoveAssign);
     }
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, 0, Triviality::kNonTrivial, true, SigOther>& /*other*/) {
+        const Storage<alignment, 0U, Triviality::kNonTrivial, true, SigOther>& /*other*/) {
         static_assert(op == Op::kClone || op == Op::kAssign);
     }
 
@@ -845,6 +845,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                 }
             }
         } else {
+            static_assert(!kIsTrivial);
             if constexpr (kIsMovable) {
                 dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
                     std::move(other.storage_));
@@ -1086,6 +1087,9 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
 
     constexpr Task() = default;
 
+    /*
+     * @brief Initializes an empty Task
+     */
     constexpr Task(std::nullptr_t) {};
 
     constexpr ~Task() noexcept
@@ -1098,7 +1102,12 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         storage_.doDelete();
     }
 
-    enum class ArgsOrder : std::uint8_t { kBack, kFront };
+    constexpr void clear() noexcept {
+        storage_.invoker = nullptr;
+        if constexpr (!kIsTrivial) {
+            storage_.doDelete();
+        }
+    }
 
     /**
      * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
@@ -1241,13 +1250,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
         : Task{BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
                std::forward<decltype(args)>(args)...} {}
-
-    constexpr void clear() noexcept {
-        storage_.invoker = nullptr;
-        if constexpr (!kIsTrivial) {
-            storage_.doDelete();
-        }
-    }
 };
 
 template <typename Signature, InlineSize size = 16, Triviality t = Triviality::kNonTrivial,
