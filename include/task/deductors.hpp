@@ -53,8 +53,13 @@ template <typename Pl>
     requires(std::is_trivially_move_constructible_v<Pl> && std::is_trivially_destructible_v<Pl>)
 struct TrivialUse<Pl, Copyability::kNonCopyable> : std::true_type {};
 
-template <typename Signature, Copyability cb, InlineSize size, Triviality t, bool Extended,
-          HeapPolicy hp, Alignment align>
+/**
+ * @brief Type-erased Callable
+ *
+ */
+template <typename Signature, Copyability cb = Copyability::kCopyable, InlineSize size = 16,
+          Triviality t = Triviality::kTrivial, bool Extended = false,
+          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t)>
 struct Task;
 
 template <typename T>
@@ -63,6 +68,9 @@ struct IsTask : std::false_type {};
 template <typename Signature, Copyability cb, InlineSize size, Triviality t, bool Extended,
           HeapPolicy hp, Alignment align>
 struct IsTask<Task<Signature, cb, size, t, Extended, hp, align>> : std::true_type {};
+
+template <typename T>
+static constexpr auto kIsTask = IsTask<T>::value;
 
 enum class Binding : std::uint8_t { kAuto, kFront, kBack };
 
@@ -110,7 +118,7 @@ template <std::size_t... Is, Binder<Is...> bind>
 struct IsBinderTag<BinderTag<bind>> : std::true_type {};
 
 template <typename T>
-static constexpr bool IsBinderTagB = IsBinderTag<T>::value;  // NOLINT
+static constexpr bool kIsBinderTag = IsBinderTag<T>::value;  // NOLINT
 
 template <std::size_t... Is>
 struct IndicesHolder {};
@@ -270,6 +278,11 @@ struct slice_last<N, std::tuple<Args...>, std::index_sequence<Is...>> {
     using type = std::tuple<std::tuple_element_t<Is + (kTotal - N), std::tuple<Args...>>...>;
 };
 
+/**
+ * @brief Typed, Bound and deferred Callable. Signature  supports constness, reference qualifiers
+ * and noexcept specifier.
+ *
+ */
 template <typename S, auto binder, typename F, typename... BoundArgs>
 struct NamedTask;
 
@@ -284,8 +297,6 @@ struct IsNamedTask<NamedTask<S, binder, F, BoundArgs...>> : std::true_type {
     static constexpr bool kIsRef{false};
     static constexpr bool kIsAuto{false};
 };
-
-struct RefTag {};
 
 template <auto F>
 struct FunctionTag {};
@@ -1214,10 +1225,7 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         } else {
             return std::move(args).template applyAsArgs<kIgnoreRefWrapperRValueConversion>(
                 [this]<typename... Args>(Args&&... args) {  // NOLINT
-                    if constexpr (sizeof...(BoundArgs) ==
-                                  0) {  // Accounts for 'f' being a Task, where one
-                                        // shouldn't put BindingTag in it but let
-                                        // constructor Task to Task trigger
+                    if constexpr (sizeof...(BoundArgs) == 0 && kIsTask<std::remove_cvref_t<Ft>>) {
                         return typename Deductor::template Type<>{
                             std::forward<decltype(transitPayload.f)>(transitPayload.f)};
                     } else {

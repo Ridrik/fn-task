@@ -114,6 +114,11 @@ struct NamedTaskInvoker<binder, Task, Payload, Signature>
 template <typename S, auto binder, typename F, typename... BoundArgs>
 struct NamedTask;
 
+/**
+ * @brief Typed, Bound and deferred Callable. Signature  supports constness, reference qualifiers
+ * and noexcept specifier.
+ *
+ */
 template <typename S, std::size_t... Is, Binder<Is...> binder, typename FHolder,
           typename... BoundArgs>
     requires((kIsFunctionTag<FHolder> ||
@@ -140,21 +145,40 @@ struct NamedTask<S, binder, FHolder, BoundArgs...>
     using CallableHolder = FHolder;
     static constexpr auto kBinder = binder;
 
+    /**
+     * @brief Yields the size, in bytes, of the NamedTask
+     */
     [[nodiscard]] static constexpr auto getSize() noexcept -> std::size_t {
         return sizeof(NamedTask);
     }
 
+    /**
+     * @brief Yields the size, in bytes, of the Payload containing the callable and bound data
+     */
+    [[nodiscard]] static constexpr auto getPayloadSize() noexcept -> std::size_t {
+        return sizeof(PayloadType);
+    }
+
+    /*
+     * @brief Checks for matching signature
+     */
     template <typename Sig>
     [[nodiscard]] static constexpr auto matchesSignature() noexcept -> bool {
         return std::is_same_v<Signature, Sig>;
     }
 
+    /*
+     * @brief Yields a reference to the indexed Bound argument
+     */
     template <std::size_t I>
     constexpr decltype(auto) getBoundArg(this auto&& self) noexcept {
         static_assert(I < sizeof...(BoundArgs), "Exceeds number of captured arguments");
         return PayloadTupleGetter<I, BoundArgs...>::get(self.payload_.args);
     }
 
+    /*
+     * @brief Swaps the given NamedTasks, transferring the payload between them.
+     */
     void swap(NamedTask& other) noexcept {
         auto tmp = NamedTask{std::move(other)};
         other = std::move(*this);
