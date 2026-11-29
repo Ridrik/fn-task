@@ -846,6 +846,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                 }
             }
         } else {
+            static_assert(!kIsTrivial);
             if constexpr (kIsMovable) {
                 dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
                     std::move(other.storage_));
@@ -1087,6 +1088,9 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
 
     constexpr Task() = default;
 
+    /*
+     * @brief Initializes an empty Task
+     */
     constexpr Task(std::nullptr_t) {};
 
     constexpr ~Task() noexcept
@@ -1099,7 +1103,12 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         storage_.doDelete();
     }
 
-    enum class ArgsOrder : std::uint8_t { kBack, kFront };
+    constexpr void clear() noexcept {
+        storage_.invoker = nullptr;
+        if constexpr (!kIsTrivial) {
+            storage_.doDelete();
+        }
+    }
 
     /**
      * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
@@ -1242,13 +1251,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
         : Task{BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
                std::forward<decltype(args)>(args)...} {}
-
-    constexpr void clear() noexcept {
-        storage_.invoker = nullptr;
-        if constexpr (!kIsTrivial) {
-            storage_.doDelete();
-        }
-    }
 };
 
 template <typename Signature, InlineSize size = 16, Triviality t = Triviality::kNonTrivial,
