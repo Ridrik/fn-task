@@ -81,22 +81,22 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
             if constexpr (Indirection) {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **std::start_lifetime_as<PayloadType*>(s))
+                               **std::launder(static_cast<PayloadType**>(s)))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               **std::start_lifetime_as<PayloadType*>(s))
+                               **std::launder(static_cast<PayloadType**>(s)))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
             } else {
                 if constexpr (Compatible) {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *std::start_lifetime_as<PayloadType>(s))
+                               *std::launder(static_cast<PayloadType*>(s)))
                         .template invokeCompatible<IsCallArg, Is...>(std::forward<Args>(args)...);
                 } else {
                     return std::forward_like<ApplyQualifiers<PayloadType>>(
-                               *std::start_lifetime_as<PayloadType>(s))
+                               *std::launder(static_cast<PayloadType*>(s)))
                         .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation, Is...>(
                             std::forward<Args>(args)...);
                 }
@@ -130,7 +130,8 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                     kInvocableVerifierV<Convert<F>,
                                         CallArgTag<decltype(std::forward<Args>(args))>...>,
                     "F is not callable with the provided arguments!");
-                return (*static_cast<PayloadType*>(s)).invoke(std::forward<Args>(args)...);
+                return (*std::launder(static_cast<PayloadType*>(s)))
+                    .invoke(std::forward<Args>(args)...);
             } else if constexpr (!kIsIndicelessBinder<binder>) {
                 using ArgsOrderTuple =
                     rebind_call_and_bound<std::tuple<CallArgTag<Args&&>...>,
@@ -147,21 +148,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -172,21 +173,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                      CallArgTag<decltype(std::forward<Args>(args))>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -233,21 +234,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Convert<BoundArgs>...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
@@ -257,21 +258,21 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
                                                      Args...>) {
                 if constexpr (sizeof(PayloadType) <= size) {
                     if constexpr (kRefLess) {
-                        return std::move(*std::start_lifetime_as<PayloadType>(s))
+                        return std::move(*std::launder(static_cast<PayloadType*>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   *std::start_lifetime_as<PayloadType>(s))
+                                   *std::launder(static_cast<PayloadType*>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
                 } else {
                     if constexpr (kRefLess) {
-                        return std::move(**std::start_lifetime_as<PayloadType*>(s))
+                        return std::move(**std::launder(static_cast<PayloadType**>(s)))
                             .invokeFrontCompatible(std::forward<Args>(args)...);
                     } else {
                         return std::forward_like<ApplyQualifiers<PayloadType>>(
-                                   **std::start_lifetime_as<PayloadType*>(s))
+                                   **std::launder(static_cast<PayloadType**>(s)))
                             .template invokeFrontCompatible<IgnoreExpansionPolicyOnRefInvocation>(
                                 std::forward<Args>(args)...);
                     }
