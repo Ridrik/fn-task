@@ -811,7 +811,8 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
                                      kTrivialValid && kAlignmentValid && kSizeValid;
 
     template <typename Sig = Signature>
-    using Type = Task<Sig, kCopyable, kSize, kTriviality, false, kHeapPolicy, kAlignment, settings.extSt>;
+    using Type =
+        Task<Sig, kCopyable, kSize, kTriviality, false, kHeapPolicy, kAlignment, settings.extSt>;
 
     template <typename Sig = Signature>
     using NamedType = NamedTask<Sig, settings.binding, Ft, BoundArgs...>;
@@ -1261,7 +1262,8 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         } else {
             return std::move(args).template applyAsArgs<kIgnoreRefWrapperRValueConversion>(
                 [this]<typename... Args>(Args&&... args) {  // NOLINT
-                    if constexpr (sizeof...(BoundArgs) == 0 && kIsTask<std::remove_cvref_t<Ft>>) {
+                    if constexpr (sizeof...(BoundArgs) == 0 && kIsTask<std::remove_cvref_t<Ft>> &&
+                                  settings.extSt == ExtStorage{false}) {
                         return typename Deductor::template Type<>{
                             std::forward<decltype(transitPayload.f)>(transitPayload.f)};
                     } else {

@@ -374,10 +374,10 @@ struct Storage<alignment, 0U, t, Extended, Signature, ext> {
         return nullptr;
     }
 
-    template <Op op, InlineSize sizeSrc, typename SigOther, bool ExtendedOther>
+    template <Op op, InlineSize sizeSrc, typename SigOther, bool ExtendedOther, ExtStorage extOther>
         requires(t == Triviality::kNonTrivial)
     constexpr void doConstructFromNonTrivial(
-        Storage<alignment, sizeSrc, Triviality::kNonTrivial, ExtendedOther, SigOther>&&
+        Storage<alignment, sizeSrc, Triviality::kNonTrivial, ExtendedOther, SigOther, extOther>&&
         /*other*/) noexcept {  // NOLINT
         static_assert(op == Op::kMove || op == Op::kMoveAssign);
         static_assert(sizeSrc == 0);
@@ -430,11 +430,12 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
         }
     }
 
-    template <Op op, InlineSize sizeSrc, typename SigOther>
+    template <Op op, InlineSize sizeSrc, typename SigOther, ExtStorage extOther>
     constexpr void doConstructFromNonTrivial(
-        Storage<alignment, sizeSrc, Triviality::kNonTrivial, false,
-                SigOther>&& other) noexcept {  // NOLINT
+        Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther, extOther>&&
+            other) noexcept {  // NOLINT
         static_assert(op == Op::kMove || op == Op::kMoveAssign);
+        static_assert(op == Op::kMoveAssign || ext == ExtStorage{false});
         static_assert(size >= sizeSrc);
         if constexpr (op == Op::kMoveAssign) {
             doDelete();
@@ -446,11 +447,12 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
         other.manager = nullptr;
     }
 
-    template <Op op, InlineSize sizeSrc, typename SigOther>
+    template <Op op, InlineSize sizeSrc, typename SigOther, ExtStorage extOther>
     constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther,
-                      ExtStorage{false}>& other) {
+        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther, extOther>&
+            other) {
         static_assert(op == Op::kClone || op == Op::kAssign);
+        static_assert(op == Op::kAssign || ext == ExtStorage{false});
         static_assert(size >= sizeSrc);
         if constexpr (op == Op::kAssign) {
             doDelete();
@@ -812,15 +814,9 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
                     std::memcpy(dest.storage_.getData(), other.storage_.getData(), sizeSrc);
                 }
             } else {
-                if constexpr (sizeSrc == 0) {
-                    dest.storage_.template doConstructFromTrivial<
-                        sizeSrc, op == Op::kAssign || op == Op::kMoveAssign, hp, cb>(
-                        dest.storage_.getData(), nullptr);
-                } else {
-                    dest.storage_.template doConstructFromTrivial<
-                        sizeSrc, op == Op::kAssign || op == Op::kMoveAssign, hp, cb>(
-                        dest.storage_.getData(), other.storage_.getData());
-                }
+                dest.storage_.template doConstructFromTrivial<
+                    sizeSrc, op == Op::kAssign || op == Op::kMoveAssign, hp, cb>(
+                    dest.storage_.getData(), other.storage_.getData());
             }
         } else {
             static_assert(!kIsTrivial);
@@ -940,14 +936,16 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         return *this;
     };
 
-    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc>
-    Task(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align>& other)
+    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
+              ExtStorage extOther>
+    Task(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align, extOther>&
+             other)
         requires((kMutable || !Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc,
                                     align>::kMutable) &&
                  (!kIsTrivial || tSrc == Triviality::kTrivial) &&
                  (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
                  (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value)
+                 IsSignatureCompatible<SigOther, Signature>::value && ext == ExtStorage{false})
     {
         doConvert<
             Op::kClone, SigOther, Copyability::kCopyable, sizeSrc,
@@ -956,25 +954,25 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     };
 
     Task(const Task& /*other*/)
-        requires(kIsTrivial && kCopyable)
+        requires(kIsTrivial && kCopyable && ext == ExtStorage{false})
     = default;
 
     Task(const Task& other)
-        requires(!kIsTrivial && kCopyable)
+        requires(!kIsTrivial && kCopyable && ext == ExtStorage{false})
     {
         doConvert<Op::kClone, Signature, cb, size, kMutable, t, Extended, hp>(other);
     }
 
     Task(const Task& /*other*/)
-        requires(!kCopyable)
+        requires(!kCopyable || ext == ExtStorage{true})
     = delete;
 
     Task& operator=(const Task& /*other*/)
-        requires(kIsTrivial && kCopyable)
+        requires(kIsTrivial && kCopyable && ext == ExtStorage{false})
     = default;
 
     Task& operator=(const Task& other)
-        requires(!kIsTrivial && kCopyable)
+        requires((!kIsTrivial || ext == ExtStorage{true}) && kCopyable)
     {
         if (this == &other) {
             return *this;
@@ -996,7 +994,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
                  (!kIsTrivial || tSrc == Triviality::kTrivial) &&
                  (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
                  (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value)
+                 IsSignatureCompatible<SigOther, Signature>::value && ext == ExtStorage{false})
     {
         doConvert<Op::kMove, SigOther, cbSrc, sizeSrc,
                   Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
@@ -1021,21 +1019,25 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     }
 
     Task(Task&& /*other*/) noexcept
-        requires kIsTrivial
+        requires(kIsTrivial && ext == ExtStorage{false})
     = default;
 
     Task(Task&& other) noexcept
-        requires(!kIsTrivial)
+        requires(!kIsTrivial && ext == ExtStorage{false})
     {
         doConvert<Op::kMove, Signature, cb, size, kMutable, t, Extended, hp>(std::move(other));
     }
 
+    Task(Task&& other) noexcept
+        requires(ext == ExtStorage{true})
+    = delete;
+
     Task& operator=(Task&& /*other*/) noexcept
-        requires kIsTrivial
+        requires(kIsTrivial && ext == ExtStorage{false})
     = default;
 
     Task& operator=(Task&& other) noexcept
-        requires(!kIsTrivial)
+        requires(!kIsTrivial || ext == ExtStorage{true})
     {
         if (this == &other) {
             return *this;
@@ -1197,8 +1199,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     constexpr Task(auto* dataPtr, BinderTag<binder> /*unused*/, auto&& f,
                    BoundArgs&&... args)  // NOLINT
         requires(StoragePointer<decltype(dataPtr)> &&
-                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
-                 (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
+                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value)
         : storage_{
               .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
                   template getInvoker<binder, PayloadDecayed<decltype(f), BoundArgs...>,
@@ -1289,8 +1290,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     constexpr Task(auto* dataPtr, auto&& f, BoundArgs&&... args)  // NOLINT
         requires(ext == ExtStorage{true} && StoragePointer<decltype(dataPtr)> &&
                  !kIsBinderTag<std::decay_t<decltype(f)>> &&
-                 !IsFunctionTag<std::decay_t<decltype(f)>>::value &&
-                 (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
+                 !IsFunctionTag<std::decay_t<decltype(f)>>::value)
         : Task{dataPtr, BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
                std::forward<decltype(args)>(args)...} {}
 };
