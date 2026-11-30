@@ -1,3 +1,4 @@
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -203,12 +204,12 @@ int main() {
         struct Functor {
             std::string data;
 
-            void operator()(std::string&& other) const {
+            void operator()(std::string& other) const& {
                 // data += other;
             }
         };
         auto functor = Functor{};
-        auto funcTask = fn::makeTask(fn::cref(functor), fn::ref(s));
+        auto funcTask = fn::makeTask(functor, fn::ref(s));
         funcTask();
         auto funcTask2 = fn::makeTask(Functor{}, s);
     }
@@ -267,5 +268,19 @@ int main() {
         auto newTask =
             fn::buildTask([](double c, std::string&) {}, 3.0).withSettings<kMySettings>().build();
         newTask.swap(taskMimic);
+    }
+
+    {
+        auto task1 = fn::buildTask([](int a, std::string b) {}, "hi").build();
+        static_assert(decltype(task1)::getSize() == 32);
+
+        std::array<std::uint8_t, 40> data{};
+
+        auto task2 = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
+                         .external(data.data())
+                         .build();
+        static_assert(decltype(task2)::getSize() == 16);
+
+        auto task3 = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{data.data(), [](int a, std::string b) {}, std::string{"hi"}};
     }
 }

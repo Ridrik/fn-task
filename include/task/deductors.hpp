@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <tuple>
@@ -53,21 +54,32 @@ template <typename Pl>
     requires(std::is_trivially_move_constructible_v<Pl> && std::is_trivially_destructible_v<Pl>)
 struct TrivialUse<Pl, Copyability::kNonCopyable> : std::true_type {};
 
+enum class ExtStorage : bool {};
+
 /**
  * @brief Type-erased Callable
  *
  */
 template <typename Signature, Copyability cb = Copyability::kCopyable, InlineSize size = 16,
           Triviality t = Triviality::kTrivial, bool Extended = false,
-          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t)>
+          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t),
+          ExtStorage ext = ExtStorage{false}>
 struct Task;
 
 template <typename T>
 struct IsTask : std::false_type {};
 
 template <typename Signature, Copyability cb, InlineSize size, Triviality t, bool Extended,
-          HeapPolicy hp, Alignment align>
-struct IsTask<Task<Signature, cb, size, t, Extended, hp, align>> : std::true_type {};
+          HeapPolicy hp, Alignment align, ExtStorage ext>
+struct IsTask<Task<Signature, cb, size, t, Extended, hp, align, ext>> : std::true_type {};
+
+template <typename T>
+inline constexpr bool kIsStorageType =
+    std::same_as<std::remove_cv_t<T>, std::byte> ||
+    std::same_as<std::remove_cv_t<T>, unsigned char> || std::same_as<std::remove_cv_t<T>, void>;
+
+template <typename T>
+concept StoragePointer = std::is_pointer_v<T> && kIsStorageType<std::remove_pointer_t<T>>;
 
 template <typename T>
 static constexpr auto kIsTask = IsTask<T>::value;
@@ -427,19 +439,20 @@ struct DeductorSettings {
     Optional<HeapPolicy> hp;
     Optional<std::size_t> alg;
     RefQualifier ref{RefQualifier::kNone};
+    ExtStorage extSt{ExtStorage{false}};
 
     constexpr DeductorSettings() = default;
     constexpr DeductorSettings(Binding b, Optional<Copyability> c, Optional<std::size_t> s,
                                Optional<Triviality> t, Optional<HeapPolicy> h,
-                               Optional<std::size_t> a, RefQualifier r)
+                               Optional<std::size_t> a, RefQualifier r, ExtStorage e)
         requires(sizeof...(Is) == 0)
-        : binding{b}, cb{c}, size{s}, t{t}, hp{h}, alg{a}, ref{r} {}
+        : binding{b}, cb{c}, size{s}, t{t}, hp{h}, alg{a}, ref{r}, extSt{e} {}
 
     constexpr DeductorSettings(Optional<Copyability> c, Optional<std::size_t> s,
                                Optional<Triviality> t, Optional<HeapPolicy> h,
-                               Optional<std::size_t> a, RefQualifier r)
+                               Optional<std::size_t> a, RefQualifier r, ExtStorage e)
         requires(sizeof...(Is) > 0)
-        : cb{c}, size{s}, t{t}, hp{h}, alg{a}, ref{r} {}
+        : cb{c}, size{s}, t{t}, hp{h}, alg{a}, ref{r}, extSt{e} {}
 
     constexpr DeductorSettings(Binding b)
         requires(sizeof...(Is) == 0)
@@ -455,9 +468,9 @@ struct DeductorSettings {
     template <typename NewSignature>
     [[nodiscard]] constexpr auto withSignature() const noexcept {
         if constexpr (sizeof...(Is) == 0) {
-            return DeductorSettings<NewSignature>{binding, cb, size, t, hp, alg, ref};
+            return DeductorSettings<NewSignature>{binding, cb, size, t, hp, alg, ref, extSt};
         } else {
-            return DeductorSettings<NewSignature, Is...>{cb, size, t, hp, alg, ref};
+            return DeductorSettings<NewSignature, Is...>{cb, size, t, hp, alg, ref, extSt};
         }
     }
 
@@ -494,23 +507,17 @@ struct DeductorSettings {
     }
 
     [[nodiscard]] constexpr auto bindFront() const noexcept {
-        /*auto copy = *this;
-        copy.binding = Binding::kFront;
-        return copy;*/
-        return DeductorSettings<Signature>{Binding::kFront, cb, size, t, hp, alg, ref};
+        return DeductorSettings<Signature>{Binding::kFront, cb, size, t, hp, alg, ref, extSt};
     }
 
     [[nodiscard]] constexpr auto bindBack() const noexcept {
-        /*auto copy = *this;
-        copy.binding = Binding::kBack;
-        return copy;*/
-        return DeductorSettings<Signature>{Binding::kBack, cb, size, t, hp, alg, ref};
+        return DeductorSettings<Signature>{Binding::kBack, cb, size, t, hp, alg, ref, extSt};
     }
 
     template <std::size_t... NewIndices>
         requires(sizeof...(NewIndices) > 0)
     [[nodiscard]] constexpr auto bindTo() const noexcept {
-        return DeductorSettings<Signature, NewIndices...>{cb, size, t, hp, alg, ref};
+        return DeductorSettings<Signature, NewIndices...>{cb, size, t, hp, alg, ref, extSt};
     }
 
     [[nodiscard]] constexpr auto byRef() const noexcept {
@@ -522,6 +529,12 @@ struct DeductorSettings {
     [[nodiscard]] constexpr auto byCRef() const noexcept {
         auto copy = *this;
         copy.ref = RefQualifier::kConst;
+        return copy;
+    }
+
+    [[nodiscard]] constexpr auto external() const noexcept {
+        auto copy = *this;
+        copy.extSt = ExtStorage{true};
         return copy;
     }
 };
@@ -798,7 +811,7 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
                                      kTrivialValid && kAlignmentValid && kSizeValid;
 
     template <typename Sig = Signature>
-    using Type = Task<Sig, kCopyable, kSize, kTriviality, false, kHeapPolicy, kAlignment>;
+    using Type = Task<Sig, kCopyable, kSize, kTriviality, false, kHeapPolicy, kAlignment, settings.extSt>;
 
     template <typename Sig = Signature>
     using NamedType = NamedTask<Sig, settings.binding, Ft, BoundArgs...>;
@@ -904,10 +917,14 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
     using Payload = GetPayloadT<AddRefWrapFilterT<settings.ref, Ft&&, kInvocable>,
                                 AddRefWrapFilterT<settings.ref, BoundArgs&&>...>;
     Payload transitPayload;
+    void* extDataPtr{nullptr};
 
     static_assert(kIsRefPayloadTuple<decltype(transitPayload.args)>);
 
     TaskBuilder(Payload&& payloadOther) : transitPayload{std::move(payloadOther)} {}
+    TaskBuilder(Payload&& payloadOther, auto* dP)
+        requires(StoragePointer<decltype(dP)>)
+        : transitPayload{std::move(payloadOther)}, extDataPtr{dP} {}
 
     static consteval auto getSettings() noexcept {
         return settings;
@@ -1095,6 +1112,18 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
     }
 
     /**
+     * @brief Sets fn::Task to have external storage to the provided pointer.
+     *
+     * @param ptr - User provided address, to hold the erased payload of he upcoming fn::Task
+     * @return Updated Task Builder
+     */
+    FORCE_INLINE constexpr auto external(auto* ptr) && noexcept
+        requires(!kNamedTaskBuilder && StoragePointer<decltype(ptr)>)
+    {
+        return TaskBuilder<settings.external(), Ft, BoundArgs...>{std::move(transitPayload), ptr};
+    }
+
+    /**
      * @brief Sets settings with the input settings, ensuring that a subconsequent fn::Task or
      * fn::NamedTask are built with them
      *
@@ -1218,9 +1247,16 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         static constexpr bool kIgnoreRefWrapperRValueConversion{true};
         if constexpr (kIsFunctionTag<Ft>) {
             return std::move(args).template applyAsArgs<kIgnoreRefWrapperRValueConversion>(
-                []<typename... Args>(Args&&... args) {  // NOLINT
-                    return typename Deductor::template Type<>{
-                        Ft{}, BinderTag<settings.binding>{}, std::forward<decltype(args)>(args)...};
+                [this]<typename... Args>(Args&&... args) {  // NOLINT
+                    if constexpr (settings.extSt == ExtStorage{true}) {
+                        return typename Deductor::template Type<>{
+                            extDataPtr, Ft{}, BinderTag<settings.binding>{},
+                            std::forward<decltype(args)>(args)...};
+                    } else {
+                        return typename Deductor::template Type<>{
+                            Ft{}, BinderTag<settings.binding>{},
+                            std::forward<decltype(args)>(args)...};
+                    }
                 });
         } else {
             return std::move(args).template applyAsArgs<kIgnoreRefWrapperRValueConversion>(
@@ -1229,10 +1265,17 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
                         return typename Deductor::template Type<>{
                             std::forward<decltype(transitPayload.f)>(transitPayload.f)};
                     } else {
-                        return typename Deductor::template Type<>{
-                            BinderTag<settings.binding>{},
-                            std::forward<decltype(transitPayload.f)>(transitPayload.f),
-                            std::forward<decltype(args)>(args)...};
+                        if constexpr (settings.extSt == ExtStorage{true}) {
+                            return typename Deductor::template Type<>{
+                                extDataPtr, BinderTag<settings.binding>{},
+                                std::forward<decltype(transitPayload.f)>(transitPayload.f),
+                                std::forward<decltype(args)>(args)...};
+                        } else {
+                            return typename Deductor::template Type<>{
+                                BinderTag<settings.binding>{},
+                                std::forward<decltype(transitPayload.f)>(transitPayload.f),
+                                std::forward<decltype(args)>(args)...};
+                        }
                     }
                 });
         }

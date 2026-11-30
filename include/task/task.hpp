@@ -23,7 +23,7 @@ namespace fn {
 enum class Op : std::uint8_t { kDestroy, kClone, kMove, kAssign, kMoveAssign };
 
 template <Alignment alignment, InlineSize size, Triviality t, bool Extended = false,
-          typename Signature = void()>
+          typename Signature = void(), ExtStorage ext = ExtStorage{false}>
 struct Storage;
 
 template <typename Signature, typename Task = int, InlineSize size = 0U, bool IsConst = false,
@@ -330,11 +330,32 @@ struct InvokerBuilder<Signature, Task, size>
                      FunctionTraits<Signature>::kIsRValueRef,
                      FunctionTraits<Signature>::kIsNoExcept> {};
 
-template <Alignment alignment, InlineSize size, typename Signature>
+template <InlineSize size, Alignment alignment, ExtStorage ext>
+struct DataHolder {
+    using type = std::array<std::byte, size>;
+};
+
+template <InlineSize size, Alignment alignment>
+struct DataHolder<size, alignment, ExtStorage{true}> {
+    using type = void*;
+};
+
+template <Alignment alignment, InlineSize size, bool Extended, typename Signature, ExtStorage ext>
     requires(size > 0)
-struct Storage<alignment, size, Triviality::kTrivial, true, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
+struct Storage<alignment, size, Triviality::kTrivial, Extended, Signature, ext> {
+    static constexpr std::size_t kAlignment =
+        ext == ExtStorage{true} ? alignof(void*) : alignment.bytes;
+    alignas(kAlignment) mutable DataHolder<size, alignment, ext>::type data;
+    static constexpr auto kIsDataExternal = ext == ExtStorage{true};
     InvokerBuilder<Signature>::Type invoker{nullptr};
+
+    [[nodiscard]] constexpr void* getData() const noexcept {
+        if constexpr (kIsDataExternal) {
+            return data;
+        } else {
+            return static_cast<void*>(data.data());
+        }
+    }
 
     template <typename Payload, HeapPolicy /*hp*/ = HeapPolicy::kDisallow,
               Copyability /*cp*/ = Copyability::kCopyable>
@@ -345,39 +366,38 @@ struct Storage<alignment, size, Triviality::kTrivial, true, Signature> {
     }
 };
 
-template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0U, Triviality::kTrivial, true, Signature> {
+template <Alignment alignment, Triviality t, typename Signature, bool Extended, ExtStorage ext>
+struct Storage<alignment, 0U, t, Extended, Signature, ext> {
     InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
 
-    template <typename Payload, HeapPolicy /*hp*/ = HeapPolicy::kDisallow,
-              Copyability /*cp*/ = Copyability::kCopyable>
-    constexpr void doConstruct() noexcept {}
-
-    [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
-        return true;
+    [[nodiscard]] constexpr void* getData() const noexcept {
+        return nullptr;
     }
-};
 
-template <Alignment alignment, InlineSize size, typename Signature>
-    requires(size > 0)
-struct Storage<alignment, size, Triviality::kTrivial, false, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
-    InvokerBuilder<Signature>::Type invoker{nullptr};
-
-    template <typename Payload, HeapPolicy /*hp*/, Copyability /*cp*/ = Copyability::kCopyable>
-    constexpr void doConstruct() noexcept {}
-
-    [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
-        return std::all_of(data.begin(), data.end(), [](auto v) { return v == std::byte{0}; });
+    template <Op op, InlineSize sizeSrc, typename SigOther, bool ExtendedOther>
+        requires(t == Triviality::kNonTrivial)
+    constexpr void doConstructFromNonTrivial(
+        Storage<alignment, sizeSrc, Triviality::kNonTrivial, ExtendedOther, SigOther>&&
+        /*other*/) noexcept {  // NOLINT
+        static_assert(op == Op::kMove || op == Op::kMoveAssign);
+        static_assert(sizeSrc == 0);
     }
-};
 
-template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0U, Triviality::kTrivial, false, Signature> {
-    InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
+    template <Op op, InlineSize sizeSrc, typename SigOther, bool ExtendedOther, ExtStorage extOther>
+        requires(t == Triviality::kNonTrivial)
+    constexpr void doConstructFromNonTrivial(
+        const Storage<alignment, 0U, Triviality::kNonTrivial, ExtendedOther, SigOther,
+                      extOther>& /*other*/) {
+        static_assert(op == Op::kClone || op == Op::kAssign);
+    }
 
-    template <typename Payload, HeapPolicy hp = HeapPolicy::kDisallow,
+    template <std::size_t U, bool isAssign = false, HeapPolicy hp = HeapPolicy::kDisallow,
               Copyability cp = Copyability::kCopyable>
+        requires(t == Triviality::kNonTrivial)
+    constexpr void doConstructFromTrivial(void* /*dst*/, const void* /*src*/) noexcept {}
+
+    template <typename Payload, HeapPolicy /*hp*/ = HeapPolicy::kDisallow,
+              Copyability /*cp*/ = Copyability::kCopyable>
     constexpr void doConstruct() noexcept {}
 
     [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
@@ -385,16 +405,27 @@ struct Storage<alignment, 0U, Triviality::kTrivial, false, Signature> {
     }
 };
 
-template <Alignment alignment, InlineSize size, typename Signature>
+template <Alignment alignment, InlineSize size, typename Signature, ExtStorage ext>
     requires(size > 0)
-struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
-    alignas(alignment.bytes) mutable std::array<std::byte, size> data;
+struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> {
+    static constexpr std::size_t kAlignment =
+        ext == ExtStorage{true} ? alignof(void*) : alignment.bytes;
+    alignas(kAlignment) mutable DataHolder<size, alignment, ext>::type data;
+    static constexpr auto kIsDataExternal = ext == ExtStorage{true};
     InvokerBuilder<Signature>::Type invoker{nullptr};
     void (*manager)(Op op, void* src, void* dst){nullptr};
 
+    [[nodiscard]] constexpr void* getData() const noexcept {
+        if constexpr (kIsDataExternal) {
+            return data;
+        } else {
+            return static_cast<void*>(data.data());
+        }
+    }
+
     constexpr void doDelete() noexcept {
         if (manager != nullptr) {
-            manager(Op::kDestroy, nullptr, data.data());
+            manager(Op::kDestroy, nullptr, getData());
             manager = nullptr;
         }
     }
@@ -410,14 +441,15 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
         }
         manager = other.manager;
         if (manager != nullptr) {
-            manager(op, other.data.data(), data.data());
+            manager(op, other.getData(), getData());
         }
         other.manager = nullptr;
     }
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther>& other) {
+        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther,
+                      ExtStorage{false}>& other) {
         static_assert(op == Op::kClone || op == Op::kAssign);
         static_assert(size >= sizeSrc);
         if constexpr (op == Op::kAssign) {
@@ -425,7 +457,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
         }
         manager = other.manager;
         if (manager != nullptr) {
-            manager(op, static_cast<void*>(other.data.data()), data.data());
+            manager(op, other.getData(), getData());
         }
     }
 
@@ -591,62 +623,34 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature> {
     }
 
     [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
-        return manager == nullptr &&
-               std::all_of(data.begin(), data.end(), [](auto v) { return v == std::byte{0}; });
-    }
-};
-
-template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0U, Triviality::kNonTrivial, false, Signature> {
-    InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
-
-    template <Op op, InlineSize sizeSrc, typename SigOther>
-    constexpr void doConstructFromNonTrivial(
-        Storage<alignment, sizeSrc, Triviality::kNonTrivial, false, SigOther>&&
-        /*other*/) noexcept {  // NOLINT
-        static_assert(op == Op::kMove || op == Op::kMoveAssign);
-        static_assert(sizeSrc == 0);
-    }
-
-    template <Op op, InlineSize sizeSrc, typename SigOther>
-    constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, 0U, Triviality::kNonTrivial, false, SigOther>& /*other*/) {
-        static_assert(op == Op::kClone || op == Op::kAssign);
-    }
-
-    template <std::size_t U, bool isAssign = false, HeapPolicy hp = HeapPolicy::kDisallow,
-              Copyability cp = Copyability::kCopyable>
-    constexpr void doConstructFromTrivial(void* /*dst*/, const void* /*src*/) noexcept {}
-
-    template <typename Payload, HeapPolicy hp = HeapPolicy::kDisallow,
-              Copyability cp = Copyability::kCopyable>
-    constexpr void doConstruct() noexcept {}
-
-    [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
-        return true;
+        return manager == nullptr;
     }
 };
 
 template <Alignment alignment, InlineSize size, typename Signature>
     requires(size > 0)
-struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature> {
+struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature, ExtStorage{false}> {
     alignas(alignment.bytes) mutable std::array<std::byte, size> data;
     InvokerBuilder<Signature>::Type invoker{nullptr};
     void (*cloner)(void* dst, const void* src){nullptr};
     void (*mover)(void* dst, void* src){nullptr};
     void (*deleter)(void* data){nullptr};
 
+    [[nodiscard]] void* getData() const noexcept {
+        return static_cast<void*>(data.data());
+    }
+
     constexpr void doDelete() noexcept {
         if (deleter != nullptr) {
-            deleter(data.data());
+            deleter(getData());
             deleter = nullptr;
         }
     }
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        Storage<alignment, sizeSrc, Triviality::kNonTrivial, true,
-                SigOther>&& other) noexcept {  // NOLINT
+        Storage<alignment, sizeSrc, Triviality::kNonTrivial, true, SigOther, ExtStorage{false}>&&
+            other) noexcept {  // NOLINT
         static_assert(op == Op::kMove || op == Op::kMoveAssign);
         static_assert(size >= sizeSrc);
         if constexpr (op == Op::kMoveAssign) {
@@ -665,7 +669,8 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature> {
 
     template <Op op, InlineSize sizeSrc, typename SigOther>
     constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, true, SigOther>& other) {
+        const Storage<alignment, sizeSrc, Triviality::kNonTrivial, true, SigOther,
+                      ExtStorage{false}>& other) {
         static_assert(op == Op::kClone || op == Op::kAssign);
         static_assert(size >= sizeSrc);
         if constexpr (op == Op::kAssign) {
@@ -724,36 +729,6 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature> {
     }
 };
 
-template <Alignment alignment, typename Signature>
-struct Storage<alignment, 0U, Triviality::kNonTrivial, true, Signature> {
-    InvokerBuilder<Signature>::TypeNoBuffer invoker{nullptr};
-
-    template <Op op, InlineSize sizeSrc, typename SigOther>
-    constexpr void doConstructFromNonTrivial(
-        Storage<alignment, 0U, Triviality::kNonTrivial, true, SigOther>&&
-        /*other*/) noexcept {  // NOLINT
-        static_assert(op == Op::kMove || op == Op::kMoveAssign);
-    }
-
-    template <Op op, InlineSize sizeSrc, typename SigOther>
-    constexpr void doConstructFromNonTrivial(
-        const Storage<alignment, 0U, Triviality::kNonTrivial, true, SigOther>& /*other*/) {
-        static_assert(op == Op::kClone || op == Op::kAssign);
-    }
-
-    template <std::size_t U, bool isAssign = false, HeapPolicy hp = HeapPolicy::kDisallow,
-              Copyability cp = Copyability::kCopyable>
-    constexpr void doConstructFromTrivial(void* /*dst*/, const void* /*src*/) noexcept {}
-
-    template <typename Payload, HeapPolicy hp = HeapPolicy::kDisallow,
-              Copyability cp = Copyability::kCopyable>
-    constexpr void doConstruct() noexcept {}
-
-    [[nodiscard]] constexpr bool operator==(std::nullptr_t) const noexcept {
-        return true;
-    }
-};
-
 /**
  * @brief Type-erased, Bound and deferred Callable. Supports inline-only storage, move-only data,
  * trivial type optimizations, and provides flexibility for Inline storage and Alignment. Signature
@@ -761,9 +736,10 @@ struct Storage<alignment, 0U, Triviality::kNonTrivial, true, Signature> {
  *
  */
 template <typename S, Copyability cb, InlineSize size, Triviality t, bool Extended, HeapPolicy hp,
-          Alignment align>
-struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>, size> {
-    template <typename, Copyability, InlineSize, Triviality, bool, HeapPolicy, Alignment>
+          Alignment align, ExtStorage ext>
+struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align, ext>, size> {
+    template <typename, Copyability, InlineSize, Triviality, bool, HeapPolicy, Alignment,
+              ExtStorage>
     friend struct Task;
 
     template <typename, typename, InlineSize, bool, bool, bool, bool>
@@ -787,6 +763,8 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                   "Extended mode with heap under development. Switch one off");
     static_assert(align > 0 && (align & (align - 1)) == 0, "Alignment must be a power of 2");
     static_assert(kCopyable || !Extended, "Move only types under development for Extended option.");
+    static_assert(ext == ExtStorage{false} || !Extended,
+                  "External storage types do not work with extended pointer usage");
 
     using Signature = S;
     using traits = FunctionTraits<Signature>;
@@ -794,7 +772,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
     using R = typename traits::return_type;
 
    private:
-    Storage<align, size, t, Extended, Signature> storage_;
+    Storage<align, size, t, Extended, Signature, ext> storage_;
 
     template <Op op, typename SigOther, Copyability cbSrc, InlineSize sizeSrc, bool MutSrc,
               Triviality tSrc, bool ExtSrc,
@@ -831,17 +809,17 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
         if constexpr (SrcType::kIsTrivial) {
             if constexpr (kIsTrivial) {
                 if constexpr (sizeSrc > 0) {
-                    std::memcpy(dest.storage_.data.data(), other.storage_.data.data(), sizeSrc);
+                    std::memcpy(dest.storage_.getData(), other.storage_.getData(), sizeSrc);
                 }
             } else {
                 if constexpr (sizeSrc == 0) {
                     dest.storage_.template doConstructFromTrivial<
                         sizeSrc, op == Op::kAssign || op == Op::kMoveAssign, hp, cb>(
-                        dest.storage_.data.data(), nullptr);
+                        dest.storage_.getData(), nullptr);
                 } else {
                     dest.storage_.template doConstructFromTrivial<
                         sizeSrc, op == Op::kAssign || op == Op::kMoveAssign, hp, cb>(
-                        dest.storage_.data.data(), other.storage_.data.data());
+                        dest.storage_.getData(), other.storage_.getData());
                 }
             }
         } else {
@@ -1116,8 +1094,10 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
      * object, either via back/front binding of manual index binding.
      */
     template <auto F, Binder binder, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BinderTag<binder> /*unused*/,
-                   BoundArgs&&... args)  // NOLINT
+    constexpr Task(auto* dataPtr, [[maybe_unused]] FunctionTag<F> /*unused*/,
+                   BinderTag<binder> /*unused*/,
+                   BoundArgs&&... args)
+        requires(StoragePointer<decltype(dataPtr)>)  // NOLINT
         : storage_{
               .invoker =
                   InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>,
@@ -1143,9 +1123,12 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                               "Payload needs to be trivially move & copy constructible, and "
                               "trivially destructible to be allowed within a Trivial Task");
             }
+            if constexpr (ext == ExtStorage{true}) {
+                storage_.data = dataPtr;
+            }
             storage_.template doConstruct<PayloadType, hp, cb>();
             if constexpr (sizeof(PayloadType) <= size) {
-                new (storage_.data.data()) PayloadType{{std::forward<BoundArgs>(args)...}};
+                new (dataPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
             } else {
                 static_assert(alignof(void*) <= align,
                               "Alignment requirement too high to store heap pointer. Increase "
@@ -1155,13 +1138,13 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                     void* heapPtr = ::operator new(sizeof(PayloadType));
                     auto* payload =  // NOLINT
                         new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
+                    new (dataPtr) PayloadType*(payload);
                 } else {
                     void* heapPtr =
                         ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
                     auto* payload =  // NOLINT
                         new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (storage_.data.data()) PayloadType*(payload);
+                    new (dataPtr) PayloadType*(payload);
                 }
             }
         }
@@ -1170,13 +1153,39 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
     /**
      * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
      * stored in a generic buffer and invoker pointer. The arguments must match the Signature and
-     * respect the Task's constraints. Binding of Bound arguments is attempted first at the back of
-     * the callable, then at its front
+     * respect the Task's constraints. Binding of Bound arguments is follows the given binder
+     * object, either via back/front binding of manual index binding.
+     */
+    template <auto F, Binder binder, typename... BoundArgs>
+        requires(ext == ExtStorage{false})
+    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BinderTag<binder> /*unused*/,
+                   BoundArgs&&... args)
+        : Task(storage_.getData(), FunctionTag<F>{}, BinderTag<binder>{},
+               std::forward<BoundArgs>(args)...) {}
+
+    /**
+     * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
+     * stored in a generic buffer and invoker pointer. The arguments must match the Signature and
+     * respect the Task's constraints. Binding of Bound arguments is follows the given binder
+     * object, either via back/front binding of manual index binding.
      */
     template <auto F, typename... BoundArgs>
-    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/,
-                   BoundArgs&&... args)  // NOLINT
-        : Task{FunctionTag<F>{}, BinderTag<Binder<>{}>{}, std::forward<BoundArgs>(args)...} {}
+        requires(ext == ExtStorage{false})
+    constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BoundArgs&&... args)
+        : Task(storage_.getData(), FunctionTag<F>{}, BinderTag<Binder<>{}>{},
+               std::forward<BoundArgs>(args)...) {}
+
+    /**
+     * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
+     * stored in a generic buffer and invoker pointer. The arguments must match the Signature and
+     * respect the Task's constraints. Binding of Bound arguments is follows the given binder
+     * object, either via back/front binding of manual index binding.
+     */
+    template <auto F, typename... BoundArgs>
+    constexpr Task(auto* dataPtr, [[maybe_unused]] FunctionTag<F> /*unused*/, BoundArgs&&... args)
+        requires(ext == ExtStorage{true} && StoragePointer<decltype(dataPtr)>)  //  NOLINT
+        : Task{dataPtr, FunctionTag<F>{}, BinderTag<Binder<>{}>{},
+               std::forward<BoundArgs>(args)...} {}
 
     /**
      * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
@@ -1185,8 +1194,10 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
      * back/front binding of manual index binding.
      */
     template <Binder binder, typename... BoundArgs>
-    constexpr Task(BinderTag<binder> /*unused*/, auto&& f, BoundArgs&&... args)  // NOLINT
-        requires(!IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
+    constexpr Task(auto* dataPtr, BinderTag<binder> /*unused*/, auto&& f,
+                   BoundArgs&&... args)  // NOLINT
+        requires(StoragePointer<decltype(dataPtr)> &&
+                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
         : storage_{
               .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
@@ -1211,10 +1222,12 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                           "Payload needs to be trivially move & copy constructible, and "
                           "trivially destructible to be allowed within a Trivial Task");
         }
+        if constexpr (ext == ExtStorage{true}) {
+            storage_.data = dataPtr;
+        }
         storage_.template doConstruct<PayloadType, hp, cb>();
         if constexpr (sizeof(PayloadType) <= size) {
-            new (storage_.data.data())
-                PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
+            new (dataPtr) PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
         } else {
             static_assert(kAllowHeap);
             static_assert(alignof(void*) <= align,
@@ -1225,17 +1238,32 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
                 auto* payload =  // NOLINT
                     new (heapPtr)
                         PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
+                new (dataPtr) PayloadType*(payload);
             } else {
                 void* heapPtr =
                     ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
                 auto* payload =  // NOLINT
                     new (heapPtr)
                         PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (storage_.data.data()) PayloadType*(payload);
+                new (dataPtr) PayloadType*(payload);
             }
         }
     }
+
+    /**
+     * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
+     * a generic buffer and invoker pointer. The arguments must match the Signature and respect the
+     * Task's constraints. Binding of Bound arguments is follows the given binder object, either via
+     * back/front binding of manual index binding.
+     */
+    template <Binder binder, typename... BoundArgs>
+    constexpr Task(BinderTag<binder> /*unused*/, auto&& f,
+                   BoundArgs&&... args)  // NOLINT
+        requires(ext == ExtStorage{false} &&
+                 !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
+                 (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
+        : Task(storage_.getData(), BinderTag<binder>{}, std::forward<decltype(f)>(f),
+               std::forward<BoundArgs>(args)...) {}
 
     /**
      * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
@@ -1245,98 +1273,147 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align>
      */
     template <typename... BoundArgs>
     constexpr Task(auto&& f, BoundArgs&&... args)  // NOLINT
-        requires(!kIsBinderTag<std::decay_t<decltype(f)>> &&
+        requires(ext == ExtStorage{false} && !kIsBinderTag<std::decay_t<decltype(f)>> &&
                  !IsFunctionTag<std::decay_t<decltype(f)>>::value &&
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
-        : Task{BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
+        : Task{storage_.getData(), BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
+               std::forward<decltype(args)>(args)...} {}
+
+    /**
+     * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
+     * a generic buffer and invoker pointer. The arguments must match the Signature and respect the
+     * Task's constraints. Binding of Bound arguments is attempted first at the back of the
+     * callable, then at its front
+     */
+    template <typename... BoundArgs>
+    constexpr Task(auto* dataPtr, auto&& f, BoundArgs&&... args)  // NOLINT
+        requires(ext == ExtStorage{true} && StoragePointer<decltype(dataPtr)> &&
+                 !kIsBinderTag<std::decay_t<decltype(f)>> &&
+                 !IsFunctionTag<std::decay_t<decltype(f)>>::value &&
+                 (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
+        : Task{dataPtr, BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
                std::forward<decltype(args)>(args)...} {}
 };
 
-template <typename Signature, InlineSize size = 16, Triviality t = Triviality::kNonTrivial,
-          HeapPolicy hp = HeapPolicy::kDisallow, Alignment alignment = alignof(std::max_align_t)>
-using CopyableTask = Task<Signature, Copyability::kCopyable, size, t, false, hp, alignment>;
-
+/** @brief a move-only fn::Task */
 template <typename Signature, InlineSize size = 16, Triviality t = Triviality::kNonTrivial,
           HeapPolicy hp = HeapPolicy::kDisallow, Alignment alignment = alignof(std::max_align_t)>
 using UniqueTask = Task<Signature, Copyability::kNonCopyable, size, t, false, hp, alignment>;
 
+/**
+ * @brief A fn::Task that defers the storage of the erased payload to an external destination
+ */
+template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
+          Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
+using ExternalTask =
+    Task<Signature, cp, size, t, false, HeapPolicy::kDisallow, alg, ExtStorage{true}>;
+
+/** @brief a fn::Task with 8 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
-using Task8 = Task<Signature, cp, 16, t, false, HeapPolicy::kDisallow, alg>;
+using Task8 = Task<Signature, cp, 8, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 16 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task16 = Task<Signature, cp, 16, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 32 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task32 = Task<Signature, cp, 32, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 48 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task48 = Task<Signature, cp, 48, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 64 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task64 = Task<Signature, cp, 64, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 128 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task128 = Task<Signature, cp, 128, t, false, HeapPolicy::kDisallow, alg>;
+/** @brief a fn::Task with 256 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
 using Task256 = Task<Signature, cp, 256, t, false, HeapPolicy::kDisallow, alg>;
 
+/** @brief a fn::Task with 16 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask16 = Task16<Signature, cp, Triviality::kTrivial, alg>;
+/** @brief a fn::Task with 32 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask32 = Task32<Signature, cp, Triviality::kTrivial, alg>;
+/** @brief a fn::Task with 48 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask48 = Task48<Signature, cp, Triviality::kTrivial, alg>;
+/** @brief a fn::Task with 64 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask64 = Task64<Signature, cp, Triviality::kTrivial, alg>;
+/** @brief a fn::Task with 128 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask128 = Task128<Signature, cp, Triviality::kTrivial, alg>;
+/** @brief a fn::Task with 256 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask256 = Task256<Signature, cp, Triviality::kTrivial, alg>;
 
+/** @brief a fn::Task with 8 bytes of Inline storage */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
-          Alignment alg = alignof(std::max_align_t)>
-using SmallTask =
-    Task<Signature, cp, 8, Triviality::kNonTrivial, false, HeapPolicy::kDisallow, alg>;
+          Triviality t = Triviality::kTrivial, Alignment alg = alignof(std::max_align_t)>
+using SmallTask = Task8<Signature, cp, t, alg>;
 
+/** @brief a fn::Task of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
           Alignment alg = alignof(std::max_align_t)>
 using TrivialTask =
     Task<Signature, cp, size, Triviality::kTrivial, false, HeapPolicy::kDisallow, alg>;
 
+/** @brief a fn::Task with 8 bytes of Inline storage of trivial payloads */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
-using TrivialSmallTask = TrivialTask<Signature, cp, 8, alg>;
+using TrivialSmallTask = SmallTask<Signature, cp, Triviality::kTrivial, alg>;
 
+/** @brief a fn::Task with 1 byte of Inline Storage, enough to hold a captureless lambda */
 template <typename Signature, Copyability cp = Copyability::kCopyable>
 using TrivialTaskCaptureless = TrivialTask<Signature, cp, 1>;
 
+/** @brief a fn::Task with no Inline Storage. Viable to refer to constant-evaluated callables */
 template <typename Signature, Copyability cp = Copyability::kCopyable>
 using StaticTrivialTask = TrivialTask<Signature, cp, 0>;
 
+/** @brief a fn::Task with heap enabled. Heap allocation is used if payload size exceeds inline
+ * size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
           Alignment alg = alignof(std::max_align_t)>
 using FlexTask = Task<Signature, cp, size, Triviality::kNonTrivial, false, HeapPolicy::kAllow, alg>;
 
+/** @brief a move-only fn::Task with heap enabled. Heap allocation is used if payload size exceeds
+ * inline size. */
 template <typename Signature, InlineSize size = 16, Alignment alg = alignof(std::max_align_t)>
 using UniqueFlexTask = FlexTask<Signature, Copyability::kNonCopyable, size, alg>;
 
+/** @brief a fn::Task with heap enabled and 8 bytes of Inline Storage. Heap allocation is used if
+ * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using FlexTask8 = FlexTask<Signature, cp, 8, alg>;
+/** @brief a fn::Task with heap enabled and 16 bytes of Inline Storage. Heap allocation is used if
+ * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using FlexTask16 = FlexTask<Signature, cp, 16, alg>;
+/** @brief a fn::Task with heap enabled and 32 bytes of Inline Storage. Heap allocation is used if
+ * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using FlexTask32 = FlexTask<Signature, cp, 32, alg>;
+/** @brief a fn::Task with heap enabled and 64 bytes of Inline Storage. Heap allocation is used if
+ * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
 using FlexTask64 = FlexTask<Signature, cp, 64, alg>;
@@ -1432,7 +1509,8 @@ FORCE_INLINE constexpr auto buildTask(F&& f) {
                                                       settings.t.value_or(TaskSrc::kTriviality),
                                                       settings.hp.value_or(TaskSrc::kHeapPolicy),
                                                       settings.alg.value_or(TaskSrc::kAlignment),
-                                                      settings.ref};
+                                                      settings.ref,
+                                                      settings.extSt};
     return TaskBuilder<kSettings, F, BoundArgs...>{std::forward<F>(f)};
 }
 
