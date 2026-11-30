@@ -543,7 +543,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
                 switch (op) {
                     case Op::kDestroy:
                         if constexpr (!std::is_trivially_destructible_v<T>) {
-                            static_cast<T*>(dst)->~T();
+                            std::launder(static_cast<T*>(dst))->~T();
                         }
                         return;
                     case Op::kAssign:
@@ -552,7 +552,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
                             if constexpr (std::is_trivially_copy_constructible_v<T>) {
                                 std::memcpy(dst, src, sizeof(T));
                             } else {
-                                new (dst) T(*static_cast<const T*>(src));
+                                new (dst) T(*std::launder(static_cast<const T*>(src)));
                             }
                         }
                         return;
@@ -561,7 +561,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
                         if constexpr (std::is_trivially_move_constructible_v<T>) {
                             std::memcpy(dst, src, sizeof(T));
                         } else {
-                            new (dst) T(std::move(*static_cast<T*>(src)));
+                            new (dst) T(std::move(*std::launder(static_cast<T*>(src))));
                         }
                         return;
                 }
@@ -573,7 +573,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
                 using T = Payload;
                 switch (op) {
                     case Op::kDestroy: {
-                        T* srcPtr = *static_cast<T**>(dst);
+                        T* srcPtr = *std::launder(static_cast<T**>(dst));
                         if (srcPtr == nullptr) {
                             return;
                         }
@@ -593,20 +593,22 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
                             if constexpr (alignment <= alignof(std::max_align_t)) {
                                 auto* heapPtr = ::operator new(sizeof(T));
                                 if constexpr (std::is_trivially_copy_constructible_v<T>) {
-                                    std::memcpy(heapPtr, *static_cast<const T**>(src), sizeof(T));
+                                    std::memcpy(heapPtr, *std::launder(static_cast<const T**>(src)),
+                                                sizeof(T));
                                 } else {
                                     new (heapPtr) T(**static_cast<const T**>(src));
                                 }
-                                new (dst) T*(static_cast<T*>(heapPtr));
+                                new (dst) T*(std::launder(static_cast<T*>(heapPtr)));
                             } else {
                                 auto* heapPtr = ::operator new(
                                     sizeof(T), std::align_val_t{std::size_t{alignment}});
                                 if constexpr (std::is_trivially_copy_constructible_v<T>) {
-                                    std::memcpy(heapPtr, *static_cast<const T**>(src), sizeof(T));
+                                    std::memcpy(heapPtr, *std::launder(static_cast<const T**>(src)),
+                                                sizeof(T));
                                 } else {
-                                    new (heapPtr) T(**static_cast<const T**>(src));
+                                    new (heapPtr) T(**std::launder(static_cast<const T**>(src)));
                                 }
-                                new (dst) T*(static_cast<T*>(heapPtr));
+                                new (dst) T*(std::launder(static_cast<T*>(heapPtr)));
                             }
                         }
                         return;
@@ -820,13 +822,8 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
             }
         } else {
             static_assert(!kIsTrivial);
-            if constexpr (kIsMovable) {
-                dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
-                    std::move(other.storage_));
-            } else {
-                dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
-                    other.storage_);
-            }
+            dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
+                std::forward_like<decltype(other)>(other.storage_));
         }
 
         if constexpr (kIsMovable) {
@@ -920,33 +917,97 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         return Internal{*this};
     }
 
-    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc>
-    Task& operator=(
-        const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align>& other)
-        requires((kMutable || !Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc,
-                                    align>::kMutable) &&
-                 (!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                 (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                 (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value)
-    {
+    Task(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && kIsTrivial &&
+                 !std::remove_cvref_t<decltype(other)>::kIsTrivial)
+    = delete ("Trivial tasks cannot be constructed from non-trival tasks");
+
+    Task(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kAllowHeap &&
+                 std::remove_cvref_t<decltype(other)>::kAllowHeap)
+    = delete ("Inline-only tasks cannot be directly constructed with heap-enabled tasks");
+
+    Task(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kIsTrivial &&
+                 !std::remove_cvref_t<decltype(other)>::kIsTrivial &&
+                 kIsExtended != std::remove_cvref_t<decltype(other)>::kIsExtended)
+    = delete (
+        "Conversion between different management of copy/move/destructor not implemented at this "
+        "moment");
+
+    Task(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
+                 !IsSignatureCompatible<typename std::remove_cvref_t<decltype(other)>::Signature,
+                                        Signature>::value)
+    = delete ("Signature of source is not convertible to signature of destination");
+
+    Task& operator=(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && kIsTrivial &&
+                 !std::remove_cvref_t<decltype(other)>::kIsTrivial)
+    = delete ("Trivial tasks cannot be constructed from non-trival tasks");
+
+    Task& operator=(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kAllowHeap &&
+                 std::remove_cvref_t<decltype(other)>::kAllowHeap)
+    = delete ("Inline-only tasks cannot be directly constructed with heap-enabled tasks");
+
+    Task& operator=(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kIsTrivial &&
+                 !std::remove_cvref_t<decltype(other)>::kIsTrivial &&
+                 kIsExtended != std::remove_cvref_t<decltype(other)>::kIsExtended)
+    = delete (
+        "Conversion between different management of copy/move/destructor not implemented at this "
+        "moment");
+
+    Task& operator=(auto&& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
+                 !IsSignatureCompatible<typename std::remove_cvref_t<decltype(other)>::Signature,
+                                        Signature>::value)
+    = delete ("Signature of source is not convertible to signature of destination");
+
+    Task(const Task& /*other*/)
+        requires(!kCopyable)
+    = delete ("Move-only task cannot be copy-constructed from another");
+
+    Task& operator=(const Task& /*other*/)
+        requires(!kCopyable)
+    = delete ("Move-only task cannot be copy-assigned from another");
+
+    Task(const Task& /*other*/)
+        requires(ext == ExtStorage{true})
+    = delete (
+        "External-storage Task must cannot be initialized from another Task. It's storage view "
+        "must be explicitly given");
+
+    Task(Task&& other) noexcept
+        requires(ext == ExtStorage{true})
+    = delete (
+        "External-storage Task must cannot be initialized from another Task. It's storage view "
+        "must be explicitly given");
+
+    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
+              ExtStorage extSrc>
+    Task& operator=(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align,
+                               extSrc>& other) {
+        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
+                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
+                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
+                      IsSignatureCompatible<SigOther, Signature>::value);
         doConvert<Op::kAssign, SigOther, true, sizeSrc,
-                  Task<SigOther, cb, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
-                  hpSrc>(other);
+                  Task<SigOther, cb, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>::kMutable, tSrc,
+                  Ext2, hpSrc>(other);
         return *this;
     };
 
     template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
               ExtStorage extOther>
     Task(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align, extOther>&
-             other)
-        requires((kMutable || !Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc,
-                                    align>::kMutable) &&
-                 (!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                 (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                 (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value && ext == ExtStorage{false})
-    {
+             other) {
+        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
+                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
+                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
+                      IsSignatureCompatible<SigOther, Signature>::value &&
+                      ext == ExtStorage{false});
         doConvert<
             Op::kClone, SigOther, Copyability::kCopyable, sizeSrc,
             Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable,
@@ -963,10 +1024,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         doConvert<Op::kClone, Signature, cb, size, kMutable, t, Extended, hp>(other);
     }
 
-    Task(const Task& /*other*/)
-        requires(!kCopyable || ext == ExtStorage{true})
-    = delete;
-
     Task& operator=(const Task& /*other*/)
         requires(kIsTrivial && kCopyable && ext == ExtStorage{false})
     = default;
@@ -981,21 +1038,15 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         return *this;
     }
 
-    Task& operator=(const Task& /*other*/)
-        requires(!kCopyable)
-    = delete;
-
     template <typename SigOther, Copyability cbSrc, InlineSize sizeSrc, Triviality tSrc, bool Ext2,
               HeapPolicy hpSrc>
     Task(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>&& other) noexcept(
-        tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size)
-        requires((kMutable ||
-                  !Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable) &&
-                 (!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                 (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                 (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value && ext == ExtStorage{false})
-    {
+        tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size) {
+        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
+                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
+                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
+                      IsSignatureCompatible<SigOther, Signature>::value &&
+                      ext == ExtStorage{false});
         doConvert<Op::kMove, SigOther, cbSrc, sizeSrc,
                   Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
                   hpSrc>(std::move(other));
@@ -1004,14 +1055,11 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     template <typename SigOther, Copyability cbSrc, InlineSize sizeSrc, Triviality tSrc, bool Ext2,
               HeapPolicy hpSrc>
     Task& operator=(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>&& other) noexcept(
-        tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size)
-        requires((kMutable ||
-                  !Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable) &&
-                 (!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                 (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                 (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                 IsSignatureCompatible<SigOther, Signature>::value)
-    {
+        tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size) {
+        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
+                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
+                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
+                      IsSignatureCompatible<SigOther, Signature>::value);
         doConvert<Op::kMoveAssign, SigOther, cbSrc, sizeSrc,
                   Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
                   hpSrc>(std::move(other));
@@ -1027,10 +1075,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     {
         doConvert<Op::kMove, Signature, cb, size, kMutable, t, Extended, hp>(std::move(other));
     }
-
-    Task(Task&& other) noexcept
-        requires(ext == ExtStorage{true})
-    = delete;
 
     Task& operator=(Task&& /*other*/) noexcept
         requires(kIsTrivial && ext == ExtStorage{false})
@@ -1065,6 +1109,9 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         return *this;
     }
 
+    /*
+     * @brief Initializes an empty Task
+     */
     constexpr Task() = default;
 
     /*

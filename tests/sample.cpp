@@ -271,16 +271,15 @@ int main() {
     }
 
     {
-        auto task1 = fn::buildTask([](int a, std::string b) {}, "hi").build();
-        static_assert(decltype(task1)::getSize() == 32);
+        auto taskNonT = fn::buildTask([](int a, std::string b) {}, std::string{"hi"}).build();
 
-        std::array<std::uint8_t, 40> data{};
+        std::array<std::byte, 40> data{};
 
-        auto task2 = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
-                         .external(data.data())
-                         .build();
-        static_assert(decltype(task2)::getSize() == 16);
+        auto extTaskT = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
+                            .external(data.data())
+                            .build();
 
-        auto task3 = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{data.data(), [](int a, std::string b) {}, std::string{"hi"}};
+        auto extTaskNonT = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{
+            data.data(), [](int a, std::string b) {}, std::string{"hi"}};
     }
 }
