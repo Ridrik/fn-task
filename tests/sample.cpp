@@ -282,7 +282,20 @@ int main() {
         auto extTaskNonT = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{
             data.data(), [](int a, std::string b) {}, std::string{"hi"}};
         extTaskNonT.transferTo(data.data());
-        auto extTaskNonT2 = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{std::move(extTaskNonT)};
-        // auto extTaskNonT3 = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{std::move(taskNonT)};
+        extTaskNonT = extTaskNonT;
+        auto extTaskNonT2 =
+            fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{std::move(extTaskNonT)};
+        if (extTaskNonT) {
+            extTaskNonT(5);
+        }
+        extTaskNonT2(5);
+        extTaskNonT.moveWithStorage(std::move(extTaskNonT2));
+        if (extTaskNonT2) {
+            extTaskNonT2(5);
+        }
+        extTaskNonT(4);
+        auto extTaskNonT3 = fn::buildTask(std::move(extTaskNonT)).build();
+        // auto extTaskNonT3 = fn::ExternalTask<void(int), fn::Copyability::kCopyable,
+        // 40>{std::move(taskNonT)};
     }
 }

@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -300,7 +300,7 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
             return static_cast<const Task&>(*this).storage_.invoker(std::forward<Args>(args)...);
         } else {
             return static_cast<const Task&>(*this).storage_.invoker(
-                static_cast<void*>(static_cast<const Task&>(*this).storage_.data.data()),
+                static_cast<void*>(static_cast<const Task&>(*this).storage_.getData()),
                 std::forward<Args>(args)...);
         }
     }
@@ -316,7 +316,7 @@ struct InvokerBuilder<Ret(Args...), Task, size, IsConst, LVRef, RVRef, IsNoExcep
             return static_cast<const Task&>(*this).storage_.invoker(std::forward<Args>(args)...);
         } else {
             return static_cast<const Task&>(*this).storage_.invoker(
-                static_cast<void*>(static_cast<const Task&>(*this).storage_.data.data()),
+                static_cast<void*>(static_cast<const Task&>(*this).storage_.getData()),
                 std::forward<Args>(args)...);
         }
     }
@@ -446,8 +446,10 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
             op == Op::kMove && ext == ExtStorage{true} && extOther == ExtStorage{true};
         if constexpr (kExtToExtMoveConst) {
             data = other.getData();
+            other.data = nullptr;
         } else {
             if (manager != nullptr) {
+                assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
                 manager(op, other.getData(), getData());
             }
         }
@@ -466,13 +468,14 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
         }
         manager = other.manager;
         if (manager != nullptr) {
+            assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
             manager(op, other.getData(), getData());
         }
     }
 
     template <std::size_t U, Op op, HeapPolicy hp = HeapPolicy::kDisallow,
               Copyability cp = Copyability::kCopyable, ExtStorage extSrc>
-    constexpr void doConstructFromTrivial(const auto& storageSrc) noexcept(U <= size) {  // NOLINT
+    constexpr void doConstructFromTrivial(auto& storageSrc) noexcept(U <= size) {  // NOLINT
         static_assert(U <= size || hp == HeapPolicy::kAllow);
         static constexpr auto kIsAssign = op == Op::kAssign || op == Op::kMoveAssign;
         if constexpr (kIsAssign) {
@@ -529,7 +532,9 @@ struct Storage<alignment, size, Triviality::kNonTrivial, false, Signature, ext> 
             op == Op::kMove && ext == ExtStorage{true} && extSrc == ExtStorage{true};
         if constexpr (kExtToExtMoveConst) {
             data = storageSrc.getData();
+            storageSrc.data = nullptr;
         } else {
+            assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
             if constexpr (U <= size) {
                 std::memcpy(getData(), storageSrc.getData(), U);
             } else {
@@ -677,7 +682,8 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature, ExtSto
         mover = other.mover;
         deleter = other.deleter;
         if (mover != nullptr) {
-            mover(data.data(), other.data.data());
+            assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
+            mover(getData(), other.getData());
         }
         other.cloner = nullptr;
         other.mover = nullptr;
@@ -697,7 +703,8 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature, ExtSto
         mover = other.mover;
         deleter = other.deleter;
         if (cloner != nullptr) {
-            cloner(data.data(), other.data.data());
+            assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
+            cloner(getData(), other.getData());
         }
     }
 
@@ -712,6 +719,7 @@ struct Storage<alignment, size, Triviality::kNonTrivial, true, Signature, ExtSto
         cloner = [](void* dst, const void* src) { std::memcpy(dst, src, U); };
         mover = [](void* dst, void* src) { std::memcpy(dst, src, U); };
         deleter = nullptr;
+        assert(getData() != nullptr && "fn::Task: illegal nullptr copy attempt");
         std::memcpy(getData(), storageSrc.getData(), U);
     }
 
@@ -763,7 +771,6 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     template <typename, typename, InlineSize, bool, bool, bool, bool>
     friend struct InvokerBuilder;
 
-    // NOLINTBEGIN
     static constexpr std::size_t kSize = size;
     static constexpr auto kTriviality = t;
     static constexpr auto kHeapPolicy = hp;
@@ -773,8 +780,8 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     static constexpr bool kCopyable = cb == Copyability::kCopyable;
     static constexpr bool kIsExtended = Extended;
     static constexpr std::size_t kAlignment = align;
+    static constexpr auto kExternal = ext;
     static constexpr bool kIsExternal = ext == ExtStorage{true};
-    // NOLINTEND
 
     static_assert(!kIsTrivial || !kAllowHeap, "Trivial Task should not allow heap usage");
     static_assert(size > 0 || kIsTrivial, "0 buffer size is only allowed on trivial types");
@@ -793,57 +800,61 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
    private:
     Storage<align, size, t, Extended, Signature, ext> storage_;
 
-    template <Op op, typename SigOther, Copyability cbSrc, InlineSize sizeSrc, bool MutSrc,
-              Triviality tSrc, bool ExtSrc, HeapPolicy hpSrc, ExtStorage extStSrc>
-    constexpr void doConvert(auto&& other) noexcept(  // NOLINT
-        (op == Op::kMove || op == Op::kMoveAssign) &&
-        (tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size))
-        requires std::same_as<std::remove_cvref_t<decltype(other)>,
-                              Task<SigOther, cbSrc, sizeSrc, tSrc, ExtSrc, hpSrc, align, extStSrc>>
+    template <Op op>
+    constexpr void doConvert(auto&& other)  // NOLINT
+        requires IsTask<std::remove_cvref_t<decltype(other)>>::value
     {
         using SrcType = std::remove_cvref_t<decltype(other)>;
+        using SigOther = SrcType::Signature;
+        static constexpr auto kCbSrc = SrcType::kCopyability;
+        static constexpr auto kSizeSrc = SrcType::kSize;
+        static constexpr auto kExtendedSrc = SrcType::kIsExtended;
+        static constexpr auto kHpSrc = SrcType::kHeapPolicy;
+        static constexpr auto kExtStSrc = SrcType::kExternal;
+
         static_assert(std::is_const_v<std::remove_reference_t<decltype(other)>> ||
                           std::is_rvalue_reference_v<decltype(other)>,
                       "T must be const& or rvalue&&");
         constexpr bool kIsMovable = std::is_rvalue_reference_v<decltype(other)>;
         auto& dest = *this;
         static_assert(
-            size >= sizeSrc || (kAllowHeap && SrcType::kIsTrivial && !SrcType::kAllowHeap),
+            size >= kSizeSrc || (kAllowHeap && SrcType::kIsTrivial && !SrcType::kAllowHeap),
             "Payload too large to move into this storage");
         static_assert(
             !SrcType::kAllowHeap || kAllowHeap,
             "Cannot convert a task with heap storage option into one where it is disabled");
-        static_assert(kMutable || !MutSrc);
         static_assert(!kIsTrivial || SrcType::kIsTrivial,
                       "Cannot copy/move non-trivial task into trivial one");
         static_assert(SrcType::kCopyable || (op != Op::kClone && op != Op::kAssign));
 
-        static_assert((Extended == ExtSrc) || (kIsTrivial && SrcType::kIsTrivial));
+        static_assert((Extended == kExtendedSrc) || (kIsTrivial && SrcType::kIsTrivial));
         static_assert(op != Op::kDestroy, "Called Task converter with invalid (destroy) flag");
         static_assert((kIsMovable && (op == Op::kMove || op == Op::kMoveAssign)) ||
                       (op == Op::kClone || op == Op::kAssign));
-        static_assert(ext == ExtStorage{false} || op == Op::kAssign || op == Op::kMoveAssign ||
-                      (op == Op::kMove && extStSrc == ExtStorage{true} && !Extended && !ExtSrc));
+        static_assert(
+            ext == ExtStorage{false} || op == Op::kAssign || op == Op::kMoveAssign ||
+            (op == Op::kMove && kExtStSrc == ExtStorage{true} && !Extended && !kExtendedSrc));
         dest.storage_.invoker = other.storage_.invoker;
         static constexpr auto kExtToExtMoveConstruction =
-            op == Op::kMove && ext == ExtStorage{true} && extStSrc == ExtStorage{true};
+            op == Op::kMove && ext == ExtStorage{true} && kExtStSrc == ExtStorage{true};
 
         if constexpr (SrcType::kIsTrivial) {
             if constexpr (kIsTrivial) {
                 if constexpr (kExtToExtMoveConstruction) {
                     dest.storage_.data = other.storage_.getData();
+                    other.storage_.data = nullptr;
                 } else {
-                    if constexpr (sizeSrc > 0) {
-                        std::memcpy(dest.storage_.getData(), other.storage_.getData(), sizeSrc);
+                    if constexpr (kSizeSrc > 0) {
+                        std::memcpy(dest.storage_.getData(), other.storage_.getData(), kSizeSrc);
                     }
                 }
             } else {
-                dest.storage_.template doConstructFromTrivial<sizeSrc, op, hp, cb, extStSrc>(
+                dest.storage_.template doConstructFromTrivial<kSizeSrc, op, hp, cb, kExtStSrc>(
                     other.storage_);
             }
         } else {
             static_assert(!kIsTrivial);
-            dest.storage_.template doConstructFromNonTrivial<op, sizeSrc, SigOther>(
+            dest.storage_.template doConstructFromNonTrivial<op, kSizeSrc, SigOther>(
                 std::forward_like<decltype(other)>(other.storage_));
         }
 
@@ -1095,10 +1106,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
                       kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
                       kSignatureMatches<TaskSrc> && ext == ExtStorage{false});
         static_assert(kCopyable);
-        doConvert<
-            Op::kClone, SigOther, Copyability::kCopyable, sizeSrc,
-            Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable,
-            tSrc, Ext2, hpSrc, extOther>(other);
+        doConvert<Op::kClone>(other);
     };
 
     template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
@@ -1110,11 +1118,24 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
                       kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
                       kSignatureMatches<TaskSrc>);
         static_assert(kCopyable);
-        doConvert<Op::kAssign, SigOther, Copyability::kCopyable, sizeSrc,
-                  Task<SigOther, cb, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>::kMutable, tSrc,
-                  Ext2, hpSrc, extSrc>(other);
+        doConvert<Op::kAssign>(other);
         return *this;
     };
+
+    /**
+     * @brief Returns whether the Task has valid storage. This should only return false for
+     * external-storage Tasks that were moved-constructed or moved via moveWithStorage() into
+     * another Task with external storage, and have not yet reclaimed new external storage by being
+     * on the receiving end of such move operations, or via transferTo() method.
+     *
+     * If false, this means the Task is in an invalid state, i.e, not only is it not callable, but
+     * also cannot be copy-assigned or move-assigned
+     */
+    [[nodiscard]] constexpr bool has_storage() const noexcept
+        requires(ext == ExtStorage{true})
+    {
+        return storage_.getData() != nullptr;
+    }
 
     /**
      * @brief Transfers reference of external storage to the new specified address, and move
@@ -1131,10 +1152,14 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         if (ptr == nullptr || storage_.getData() == ptr) {
             return *this;
         }
-        if constexpr (kIsTrivial) {
-            std::memcpy(ptr, storage_.getData(), size);
-        } else {
-            storage_.manager(Op::kMove, storage_.getData(), ptr);
+        if (storage_.data != nullptr) {
+            if constexpr (kIsTrivial) {
+                std::memcpy(ptr, storage_.getData(), size);
+            } else {
+                if (storage_.manager != nullptr) {
+                    storage_.manager(Op::kMove, storage_.getData(), ptr);
+                }
+            }
         }
         storage_.data = ptr;
         return *this;
@@ -1147,7 +1172,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     Task(const Task& other)
         requires(!kIsTrivial && kCopyable && ext == ExtStorage{false})
     {
-        doConvert<Op::kClone, Signature, cb, size, kMutable, t, Extended, hp, ext>(other);
+        doConvert<Op::kClone>(other);
     }
 
     Task& operator=(const Task& /*other*/)
@@ -1160,7 +1185,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         if (this == &other) {
             return *this;
         }
-        doConvert<Op::kAssign, Signature, cb, size, kMutable, t, Extended, hp, ext>(other);
+        doConvert<Op::kAssign>(other);
         return *this;
     }
 
@@ -1173,22 +1198,37 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
                       kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
                       kSignatureMatches<TaskSrc> &&
                       (ext == ExtStorage{false} || extSrc == ExtStorage{true}));
-        doConvert<Op::kMove, SigOther, cbSrc, sizeSrc,
-                  Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
-                  hpSrc, extSrc>(std::move(other));
+        doConvert<Op::kMove>(std::move(other));
     }
 
     template <typename SigOther, Copyability cbSrc, InlineSize sizeSrc, Triviality tSrc, bool Ext2,
               HeapPolicy hpSrc, ExtStorage extSrc>
-    Task& operator=(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>&& other) noexcept(
-        tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size) {
+    Task& operator=(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>&&
+                        other) noexcept(tSrc == Triviality::kNonTrivial || kIsTrivial ||
+                                        !kAllowHeap || sizeSrc <= size) {
         using TaskSrc = std::remove_cvref_t<decltype(other)>;
         static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
                       kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
                       kSignatureMatches<TaskSrc>);
-        doConvert<Op::kMoveAssign, SigOther, cbSrc, sizeSrc,
-                  Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
-                  hpSrc, extSrc>(std::move(other));
+        doConvert<Op::kMoveAssign>(std::move(other));
+        return *this;
+    }
+
+    /**
+     * @brief Similar to move constructor in that the storage pointer itself is 'stolen'. The
+     * source is left in an invalid state afterwards, and needs to have a new storage reference,
+     * either via a similar move, or via transferTo() method.
+     */
+    template <typename SigOther, Copyability cbSrc, InlineSize sizeSrc, Triviality tSrc, bool Ext2,
+              HeapPolicy hpSrc, ExtStorage extSrc>
+        requires(ext == ExtStorage{true} && extSrc == ExtStorage{true})
+    Task& moveWithStorage(
+        Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>&& other) {
+        using TaskSrc = std::remove_cvref_t<decltype(other)>;
+        static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
+                      kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
+                      kSignatureMatches<TaskSrc>);
+        doConvert<Op::kMove>(std::move(other));
         return *this;
     }
 
@@ -1199,7 +1239,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     Task(Task&& other) noexcept
         requires(!kIsTrivial)
     {
-        doConvert<Op::kMove, Signature, cb, size, kMutable, t, Extended, hp, ext>(std::move(other));
+        doConvert<Op::kMove>(std::move(other));
     }
 
     Task& operator=(Task&& /*other*/) noexcept
@@ -1212,18 +1252,30 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         if (this == &other) {
             return *this;
         }
-        doConvert<Op::kMoveAssign, Signature, cb, size, kMutable, t, Extended, hp, ext>(
-            std::move(other));
+        doConvert<Op::kMoveAssign>(std::move(other));
         return *this;
     }
 
     /*
      * @brief Swaps the given Tasks, transferring the payload between them.
      */
-    void swap(Task& other) noexcept {
+    void swap(Task& other) noexcept
+        requires(ext == ExtStorage{false})
+    {
         auto tmp = Task{std::move(other)};
         other = std::move(*this);
         (*this) = std::move(tmp);
+    }
+
+    /*
+     * @brief Swaps the given Tasks, transferring the payload between them.
+     */
+    void swap(Task& other) noexcept
+        requires(ext == ExtStorage{true})
+    {
+        auto tmp = Task{std::move(other)};
+        other.moveWithStorage(std::move(*this));
+        this->moveWithStorage(std::move(tmp));
     }
 
     /*

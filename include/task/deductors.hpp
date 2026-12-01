@@ -766,8 +766,11 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
     static constexpr auto kPayloadCopyable = std::is_copy_constructible_v<PayloadType>
                                                  ? Copyability::kCopyable
                                                  : Copyability::kNonCopyable;
+    static constexpr auto kIsPayloadAnExternalTask = sizeof...(BoundArgs) == 0 && kIsTask<Ft> &&
+                                                     std::is_copy_assignable_v<Ft> &&
+                                                     !std::is_copy_constructible_v<Ft>;
     static constexpr auto kCopyValid =
-        !settings.cb.has_value() ||
+        kIsPayloadAnExternalTask || !settings.cb.has_value() ||
         !(*settings.cb == Copyability::kCopyable && kPayloadCopyable == Copyability::kNonCopyable);
     static constexpr auto kCopyable = settings.cb.has_value() ? *settings.cb : kPayloadCopyable;
     static constexpr auto kPayloadTriviality =
@@ -809,10 +812,13 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
     static constexpr auto kInvocableValid = TypeTraits::kIsValid;
     static constexpr bool kIsValid = kInvocableValid && kSignatureValid && kCopyValid &&
                                      kTrivialValid && kAlignmentValid && kSizeValid;
+    static constexpr ExtStorage kExternalStorage =
+        kIsPayloadAnExternalTask ? ExtStorage{true} : settings.extSt;
+    static constexpr auto kExtendedMode{false};
 
     template <typename Sig = Signature>
-    using Type =
-        Task<Sig, kCopyable, kSize, kTriviality, false, kHeapPolicy, kAlignment, settings.extSt>;
+    using Type = Task<Sig, kCopyable, kSize, kTriviality, kExtendedMode, kHeapPolicy, kAlignment,
+                      kExternalStorage>;
 
     template <typename Sig = Signature>
     using NamedType = NamedTask<Sig, settings.binding, Ft, BoundArgs...>;
@@ -1241,9 +1247,6 @@ struct TaskBuilder<settings, Ft, BoundArgs...>
         static_assert(Deductor::kAlignmentValid,
                       "Requested alignment is not valid. It must not be lower than the alignment "
                       "of the payload itself");
-        static_assert(Deductor::kIsValid,
-                      "Given callable and args are not valid, and a Task cannot be built with "
-                      "these. Check for invocation and given factory settings");
         auto&& args = std::move(transitPayload.args);
         static constexpr bool kIgnoreRefWrapperRValueConversion{true};
         if constexpr (kIsFunctionTag<Ft>) {
