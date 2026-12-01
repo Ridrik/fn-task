@@ -856,6 +856,117 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         const Task& impl_;
     };
 
+    template <typename T>
+        requires(IsTask<T>::value)
+    static constexpr auto kTrivialWontBindToNonTrivial = !kIsTrivial || T::kIsTrivial;
+
+    template <typename T>
+        requires(IsTask<T>::value)
+    static constexpr auto kInlineOnlyWontBindToHeapAllowed = kAllowHeap || !T::kAllowHeap;
+
+    template <typename T>
+    static constexpr auto kExtendedMatching =
+        kIsTrivial || T::kIsTrivial || kIsExtended == T::kIsExtended;
+
+    template <typename T>
+    static constexpr auto kSignatureMatches =
+        IsSignatureCompatible<typename T::Signature, Signature>::value;
+
+    constexpr void initStorage(auto* dataPtr, auto&& f, auto&&... args) {
+        using F = decltype(f);
+        using PayloadType = PayloadDecayed<F, decltype(args)...>;
+        if constexpr (!std::is_empty_v<PayloadType>) {
+            static_assert(PayloadNoRvalueRef<PayloadType>::value);
+            static_assert(
+                !kCopyable || std::is_copy_constructible_v<PayloadType>,
+                "Given payload is not copy constructible. Check types or create a unique task");
+            static_assert(
+                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
+                "Given payload is not constructible, move constructible or destructible");
+            static_assert(
+                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
+                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
+                "storage (template option, or via FlexTask aliases)");
+            static_assert(alignof(PayloadType) <= align,
+                          "Alignment requirement too high for buffer. Increase template alignment");
+            if constexpr (kIsTrivial) {
+                static_assert(TrivialUse<PayloadType, cb>::value,
+                              "Payload needs to be trivially move & copy constructible, and "
+                              "trivially destructible to be allowed within a Trivial Task");
+            }
+            storage_.template doConstruct<PayloadType, hp, cb>();
+            if constexpr (sizeof(PayloadType) <= size) {
+                new (dataPtr)
+                    PayloadType{std::forward<F>(f), {std::forward<decltype(args)>(args)...}};
+            } else {
+                static_assert(alignof(void*) <= align,
+                              "Alignment requirement too high to store heap pointer. Increase "
+                              "template alignment");
+                static_assert(kAllowHeap);
+                if constexpr (align <= alignof(std::max_align_t)) {
+                    void* heapPtr = ::operator new(sizeof(PayloadType));
+                    auto* payload =  // NOLINT
+                        new (heapPtr) PayloadType{std::forward<F>(f),
+                                                  {std::forward<decltype(args)>(args)...}};
+                    new (dataPtr) PayloadType*(payload);
+                } else {
+                    void* heapPtr =
+                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
+                    auto* payload =  // NOLINT
+                        new (heapPtr) PayloadType{std::forward<F>(f),
+                                                  {std::forward<decltype(args)>(args)...}};
+                    new (dataPtr) PayloadType*(payload);
+                }
+            }
+        }
+    }
+
+    template <auto F>
+    constexpr void initStorage(auto* dataPtr, auto&&... args) {
+        using PayloadType = PayloadArgsDecayed<F, decltype(args)...>;
+        if constexpr (!std::is_empty_v<PayloadType>) {
+            static_assert(PayloadNoRvalueRef<PayloadType>::value);
+            static_assert(
+                !kCopyable || std::is_copy_constructible_v<PayloadType>,
+                "Given payload is not copy constructible. Check types or create a unique task");
+            static_assert(
+                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
+                "Given payload is not constructible, move constructible or destructible");
+            static_assert(
+                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
+                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
+                "storage (template option, or via FlexTask aliases)");
+            static_assert(alignof(PayloadType) <= align,
+                          "Alignment requirement too high for buffer. Increase template alignment");
+            if constexpr (kIsTrivial) {
+                static_assert(TrivialUse<PayloadType, cb>::value,
+                              "Payload needs to be trivially move & copy constructible, and "
+                              "trivially destructible to be allowed within a Trivial Task");
+            }
+            storage_.template doConstruct<PayloadType, hp, cb>();
+            if constexpr (sizeof(PayloadType) <= size) {
+                new (dataPtr) PayloadType{{std::forward<decltype(args)>(args)...}};
+            } else {
+                static_assert(alignof(void*) <= align,
+                              "Alignment requirement too high to store heap pointer. Increase "
+                              "template alignment");
+                static_assert(kAllowHeap);
+                if constexpr (align <= alignof(std::max_align_t)) {
+                    void* heapPtr = ::operator new(sizeof(PayloadType));
+                    auto* payload =  // NOLINT
+                        new (heapPtr) PayloadType{{std::forward<decltype(args)>(args)...}};
+                    new (dataPtr) PayloadType*(payload);
+                } else {
+                    void* heapPtr =
+                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
+                    auto* payload =  // NOLINT
+                        new (heapPtr) PayloadType{{std::forward<decltype(args)>(args)...}};
+                    new (dataPtr) PayloadType*(payload);
+                }
+            }
+        }
+    }
+
    public:
     [[nodiscard]] static constexpr auto getBufferSize() noexcept -> std::size_t {
         return size;
@@ -918,100 +1029,68 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     }
 
     Task(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && kIsTrivial &&
-                 !std::remove_cvref_t<decltype(other)>::kIsTrivial)
-    = delete ("Trivial tasks cannot be constructed from non-trival tasks");
-
-    Task(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kAllowHeap &&
-                 std::remove_cvref_t<decltype(other)>::kAllowHeap)
-    = delete ("Inline-only tasks cannot be directly constructed with heap-enabled tasks");
-
-    Task(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kIsTrivial &&
-                 !std::remove_cvref_t<decltype(other)>::kIsTrivial &&
-                 kIsExtended != std::remove_cvref_t<decltype(other)>::kIsExtended)
-    = delete (
-        "Conversion between different management of copy/move/destructor not implemented at this "
-        "moment");
-
-    Task(auto&& other)
         requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
-                 !IsSignatureCompatible<typename std::remove_cvref_t<decltype(other)>::Signature,
-                                        Signature>::value)
-    = delete ("Signature of source is not convertible to signature of destination");
+                 (!kTrivialWontBindToNonTrivial<std::remove_cvref_t<decltype(other)>> ||
+                  !kInlineOnlyWontBindToHeapAllowed<std::remove_cvref_t<decltype(other)>> ||
+                  !kExtendedMatching<std::remove_cvref_t<decltype(other)>> ||
+                  !kSignatureMatches<std::remove_cvref_t<decltype(other)>> ||
+                  ext == ExtStorage{true}))
+    = delete;
 
-    Task& operator=(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && kIsTrivial &&
-                 !std::remove_cvref_t<decltype(other)>::kIsTrivial)
-    = delete ("Trivial tasks cannot be constructed from non-trival tasks");
-
-    Task& operator=(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kAllowHeap &&
-                 std::remove_cvref_t<decltype(other)>::kAllowHeap)
-    = delete ("Inline-only tasks cannot be directly constructed with heap-enabled tasks");
-
-    Task& operator=(auto&& other)
-        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value && !kIsTrivial &&
-                 !std::remove_cvref_t<decltype(other)>::kIsTrivial &&
-                 kIsExtended != std::remove_cvref_t<decltype(other)>::kIsExtended)
-    = delete (
-        "Conversion between different management of copy/move/destructor not implemented at this "
-        "moment");
+    Task(const auto& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
+                 (kCopyable || std::remove_cvref_t<decltype(other)>::kCopyable))
+    = delete;
 
     Task& operator=(auto&& other)
         requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
-                 !IsSignatureCompatible<typename std::remove_cvref_t<decltype(other)>::Signature,
-                                        Signature>::value)
-    = delete ("Signature of source is not convertible to signature of destination");
+                 (!kTrivialWontBindToNonTrivial<std::remove_cvref_t<decltype(other)>> ||
+                  !kInlineOnlyWontBindToHeapAllowed<std::remove_cvref_t<decltype(other)>> ||
+                  !kExtendedMatching<std::remove_cvref_t<decltype(other)>> ||
+                  !kSignatureMatches<std::remove_cvref_t<decltype(other)>>))
+    = delete;
+
+    Task& operator=(const auto& other)
+        requires(IsTask<std::remove_cvref_t<decltype(other)>>::value &&
+                 (kCopyable || std::remove_cvref_t<decltype(other)>::kCopyable))
+    = delete;
 
     Task(const Task& /*other*/)
-        requires(!kCopyable)
-    = delete ("Move-only task cannot be copy-constructed from another");
+        requires(!kCopyable || ext == ExtStorage{true})
+    = delete;
 
     Task& operator=(const Task& /*other*/)
         requires(!kCopyable)
-    = delete ("Move-only task cannot be copy-assigned from another");
-
-    Task(const Task& /*other*/)
-        requires(ext == ExtStorage{true})
-    = delete (
-        "External-storage Task must cannot be initialized from another Task. It's storage view "
-        "must be explicitly given");
-
-    Task(Task&& other) noexcept
-        requires(ext == ExtStorage{true})
-    = delete (
-        "External-storage Task must cannot be initialized from another Task. It's storage view "
-        "must be explicitly given");
-
-    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
-              ExtStorage extSrc>
-    Task& operator=(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align,
-                               extSrc>& other) {
-        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                      IsSignatureCompatible<SigOther, Signature>::value);
-        doConvert<Op::kAssign, SigOther, true, sizeSrc,
-                  Task<SigOther, cb, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>::kMutable, tSrc,
-                  Ext2, hpSrc>(other);
-        return *this;
-    };
+    = delete;  // ("Move-only task cannot be copy-assigned from another")
 
     template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
               ExtStorage extOther>
     Task(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align, extOther>&
              other) {
-        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                      IsSignatureCompatible<SigOther, Signature>::value &&
-                      ext == ExtStorage{false});
+        using TaskSrc = std::remove_cvref_t<decltype(other)>;
+        static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
+                      kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
+                      kSignatureMatches<TaskSrc> && ext == ExtStorage{false});
+        static_assert(kCopyable);
         doConvert<
             Op::kClone, SigOther, Copyability::kCopyable, sizeSrc,
             Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable,
             tSrc, Ext2, hpSrc>(other);
+    };
+
+    template <typename SigOther, InlineSize sizeSrc, Triviality tSrc, bool Ext2, HeapPolicy hpSrc,
+              ExtStorage extSrc>
+    Task& operator=(const Task<SigOther, Copyability::kCopyable, sizeSrc, tSrc, Ext2, hpSrc, align,
+                               extSrc>& other) {
+        using TaskSrc = std::remove_cvref_t<decltype(other)>;
+        static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
+                      kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
+                      kSignatureMatches<TaskSrc>);
+        static_assert(kCopyable);
+        doConvert<Op::kAssign, SigOther, true, sizeSrc,
+                  Task<SigOther, cb, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>::kMutable, tSrc,
+                  Ext2, hpSrc>(other);
+        return *this;
     };
 
     Task(const Task& /*other*/)
@@ -1038,15 +1117,20 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         return *this;
     }
 
+    Task(Task&& other) noexcept
+        requires(ext == ExtStorage{true})
+    = delete; /* (
+        "External-storage Task cannot be initialized from another Task. It's storage view "
+        "must be explicitly given") */
+
     template <typename SigOther, Copyability cbSrc, InlineSize sizeSrc, Triviality tSrc, bool Ext2,
-              HeapPolicy hpSrc>
-    Task(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>&& other) noexcept(
+              HeapPolicy hpSrc, ExtStorage extSrc>
+    Task(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align, extSrc>&& other) noexcept(
         tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size) {
-        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                      IsSignatureCompatible<SigOther, Signature>::value &&
-                      ext == ExtStorage{false});
+        using TaskSrc = std::remove_cvref_t<decltype(other)>;
+        static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
+                      kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
+                      kSignatureMatches<TaskSrc> && ext == ExtStorage{false});
         doConvert<Op::kMove, SigOther, cbSrc, sizeSrc,
                   Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
                   hpSrc>(std::move(other));
@@ -1056,10 +1140,10 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
               HeapPolicy hpSrc>
     Task& operator=(Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>&& other) noexcept(
         tSrc == Triviality::kNonTrivial || kIsTrivial || !kAllowHeap || sizeSrc <= size) {
-        static_assert((!kIsTrivial || tSrc == Triviality::kTrivial) &&
-                      (kIsTrivial || tSrc == Triviality::kTrivial || Extended == Ext2) &&
-                      (kAllowHeap || hpSrc == HeapPolicy::kDisallow) &&
-                      IsSignatureCompatible<SigOther, Signature>::value);
+        using TaskSrc = std::remove_cvref_t<decltype(other)>;
+        static_assert(kTrivialWontBindToNonTrivial<TaskSrc> &&
+                      kInlineOnlyWontBindToHeapAllowed<TaskSrc> && kExtendedMatching<TaskSrc> &&
+                      kSignatureMatches<TaskSrc>);
         doConvert<Op::kMoveAssign, SigOther, cbSrc, sizeSrc,
                   Task<SigOther, cbSrc, sizeSrc, tSrc, Ext2, hpSrc, align>::kMutable, tSrc, Ext2,
                   hpSrc>(std::move(other));
@@ -1144,59 +1228,13 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
      */
     template <auto F, Binder binder, typename... BoundArgs>
     constexpr Task(auto* dataPtr, [[maybe_unused]] FunctionTag<F> /*unused*/,
-                   BinderTag<binder> /*unused*/,
-                   BoundArgs&&... args)
-        requires(StoragePointer<decltype(dataPtr)>)  // NOLINT
-        : storage_{
-              .invoker =
-                  InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>,
-                                 size>::template getInvoker<binder, PayloadArgsT<F, BoundArgs...>,
-                                                            F, std::decay_t<BoundArgs>...>()} {
-        using PayloadType = PayloadArgsT<F, BoundArgs...>;
-        if constexpr (!std::is_empty_v<PayloadType>) {
-            static_assert(PayloadNoRvalueRef<PayloadType>::value);
-            static_assert(
-                !kCopyable || std::is_copy_constructible_v<PayloadType>,
-                "Given payload is not copy constructible. Check types or create a unique task");
-            static_assert(
-                std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-                "Given payload is not constructible, move constructible or destructible");
-            static_assert(
-                sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                "storage (template option, or via FlexTask aliases)");
-            static_assert(alignof(PayloadType) <= align,
-                          "Alignment requirement too high for buffer. Increase template alignment");
-            if constexpr (kIsTrivial) {
-                static_assert(TrivialUse<PayloadType, cb>::value,
-                              "Payload needs to be trivially move & copy constructible, and "
-                              "trivially destructible to be allowed within a Trivial Task");
-            }
-            if constexpr (ext == ExtStorage{true}) {
-                storage_.data = dataPtr;
-            }
-            storage_.template doConstruct<PayloadType, hp, cb>();
-            if constexpr (sizeof(PayloadType) <= size) {
-                new (dataPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-            } else {
-                static_assert(alignof(void*) <= align,
-                              "Alignment requirement too high to store heap pointer. Increase "
-                              "template alignment");
-                static_assert(kAllowHeap);
-                if constexpr (align <= alignof(std::max_align_t)) {
-                    void* heapPtr = ::operator new(sizeof(PayloadType));
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (dataPtr) PayloadType*(payload);
-                } else {
-                    void* heapPtr =
-                        ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                    auto* payload =  // NOLINT
-                        new (heapPtr) PayloadType{{std::forward<BoundArgs>(args)...}};
-                    new (dataPtr) PayloadType*(payload);
-                }
-            }
-        }
+                   BinderTag<binder> /*unused*/, BoundArgs&&... args)
+        requires(ext == ExtStorage{true} && StoragePointer<decltype(dataPtr)>)  // NOLINT
+        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
+                       template getInvoker<binder, PayloadArgsDecayed<F, BoundArgs...>, F,
+                                           std::decay_t<BoundArgs>...>()} {
+        storage_.data = dataPtr;
+        initStorage<F>(dataPtr, std::forward<BoundArgs>(args)...);
     }
 
     /**
@@ -1209,8 +1247,11 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         requires(ext == ExtStorage{false})
     constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BinderTag<binder> /*unused*/,
                    BoundArgs&&... args)
-        : Task(storage_.getData(), FunctionTag<F>{}, BinderTag<binder>{},
-               std::forward<BoundArgs>(args)...) {}
+        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
+                       template getInvoker<binder, PayloadArgsDecayed<F, BoundArgs...>, F,
+                                           std::decay_t<BoundArgs>...>()} {
+        initStorage<F>(storage_.getData(), std::forward<BoundArgs>(args)...);
+    }
 
     /**
      * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
@@ -1221,8 +1262,11 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     template <auto F, typename... BoundArgs>
         requires(ext == ExtStorage{false})
     constexpr Task([[maybe_unused]] FunctionTag<F> /*unused*/, BoundArgs&&... args)
-        : Task(storage_.getData(), FunctionTag<F>{}, BinderTag<Binder<>{}>{},
-               std::forward<BoundArgs>(args)...) {}
+        : storage_{.invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
+                       template getInvoker<Binder<>{}, PayloadArgsDecayed<F, BoundArgs...>, F,
+                                           std::decay_t<BoundArgs>...>()} {
+        initStorage<F>(storage_.getData(), std::forward<BoundArgs>(args)...);
+    }
 
     /**
      * @brief fn::Task constructor. The given constant callable and bound arguments are erased and
@@ -1245,57 +1289,14 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     template <Binder binder, typename... BoundArgs>
     constexpr Task(auto* dataPtr, BinderTag<binder> /*unused*/, auto&& f,
                    BoundArgs&&... args)  // NOLINT
-        requires(StoragePointer<decltype(dataPtr)> &&
+        requires(ext == ExtStorage{true} && StoragePointer<decltype(dataPtr)> &&
                  !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value)
         : storage_{
               .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
                   template getInvoker<binder, PayloadDecayed<decltype(f), BoundArgs...>,
                                       std::decay_t<decltype(f)>, std::decay_t<BoundArgs>...>()} {
-        using F = decltype(f);
-        using PayloadType = PayloadDecayed<F, BoundArgs...>;
-        static_assert(PayloadNoRvalueRef<PayloadType>::value);
-        static_assert(sizeof(PayloadType) <= size || (kAllowHeap && sizeof(PayloadType*) <= size),
-                      "Size exceeds buffer. Increase Stack size or activate option to allow heap "
-                      "storage (template option, or via FlexTask aliases)");
-        static_assert(alignof(PayloadType) <= align,
-                      "Alignment requirement too high for buffer. Increase template alignment");
-        static_assert(
-            !kCopyable || std::is_copy_constructible_v<PayloadType>,
-            "Given payload is not copy constructible. Check types or create a unique task");
-        static_assert(
-            std::is_move_constructible_v<PayloadType> && std::is_destructible_v<PayloadType>,
-            "Given payload is not move constructible or destructible");
-        if constexpr (kIsTrivial) {
-            static_assert(TrivialUse<PayloadType, cb>::value,
-                          "Payload needs to be trivially move & copy constructible, and "
-                          "trivially destructible to be allowed within a Trivial Task");
-        }
-        if constexpr (ext == ExtStorage{true}) {
-            storage_.data = dataPtr;
-        }
-        storage_.template doConstruct<PayloadType, hp, cb>();
-        if constexpr (sizeof(PayloadType) <= size) {
-            new (dataPtr) PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-        } else {
-            static_assert(kAllowHeap);
-            static_assert(alignof(void*) <= align,
-                          "Alignment requirement too high to store heap pointer. Increase "
-                          "template alignment");
-            if constexpr (align <= alignof(std::max_align_t)) {
-                void* heapPtr = ::operator new(sizeof(PayloadType));
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (dataPtr) PayloadType*(payload);
-            } else {
-                void* heapPtr =
-                    ::operator new(sizeof(PayloadType), std::align_val_t{std::size_t{align}});
-                auto* payload =  // NOLINT
-                    new (heapPtr)
-                        PayloadType{std::forward<F>(f), {std::forward<BoundArgs>(args)...}};
-                new (dataPtr) PayloadType*(payload);
-            }
-        }
+        storage_.data = dataPtr;
+        initStorage(dataPtr, std::forward<decltype(f)>(f), std::forward<BoundArgs>(args)...);
     }
 
     /**
@@ -1310,8 +1311,13 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         requires(ext == ExtStorage{false} &&
                  !IsFunctionTag<std::remove_cvref_t<decltype(f)>>::value &&
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::remove_cvref_t<decltype(f)>>::value))
-        : Task(storage_.getData(), BinderTag<binder>{}, std::forward<decltype(f)>(f),
-               std::forward<BoundArgs>(args)...) {}
+        : storage_{
+              .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
+                  template getInvoker<binder, PayloadDecayed<decltype(f), BoundArgs...>,
+                                      std::decay_t<decltype(f)>, std::decay_t<BoundArgs>...>()} {
+        initStorage(storage_.getData(), std::forward<decltype(f)>(f),
+                    std::forward<BoundArgs>(args)...);
+    }
 
     /**
      * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in
@@ -1324,8 +1330,13 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
         requires(ext == ExtStorage{false} && !kIsBinderTag<std::decay_t<decltype(f)>> &&
                  !IsFunctionTag<std::decay_t<decltype(f)>>::value &&
                  (sizeof...(BoundArgs) > 0 || !IsTask<std::decay_t<decltype(f)>>::value))
-        : Task{storage_.getData(), BinderTag<Binder<>{}>{}, std::forward<decltype(f)>(f),
-               std::forward<decltype(args)>(args)...} {}
+        : storage_{
+              .invoker = InvokerBuilder<Signature, std::remove_cv_t<decltype(*this)>, size>::
+                  template getInvoker<Binder<>{}, PayloadDecayed<decltype(f), BoundArgs...>,
+                                      std::decay_t<decltype(f)>, std::decay_t<BoundArgs>...>()} {
+        initStorage(storage_.getData(), std::forward<decltype(f)>(f),
+                    std::forward<BoundArgs>(args)...);
+    }
 
     /**
      * @brief fn::Task constructor. The given callable and bound arguments are erased and stored in

@@ -1371,7 +1371,7 @@ template <typename F, typename... Args>
 using PayloadDecayed = PayloadImpl<std::decay_t<F>, std::decay_t<Args>...>;
 
 template <auto F, typename... Args>
-using PayloadArgsT = PayloadImplArgs<F, std::decay_t<Args>...>;
+using PayloadArgsDecayed = PayloadImplArgs<F, std::decay_t<Args>...>;
 
 template <typename, typename, typename...>
 struct IsPayload : std::false_type {};

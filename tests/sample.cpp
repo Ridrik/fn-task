@@ -281,5 +281,8 @@ int main() {
 
         auto extTaskNonT = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{
             data.data(), [](int a, std::string b) {}, std::string{"hi"}};
+
+        auto moT = fn::UniqueTask<void(int)>{};
+        extTaskNonT = std::move(moT);
     }
 }
