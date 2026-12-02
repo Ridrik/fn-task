@@ -274,17 +274,18 @@ int main() {
         auto taskNonT = fn::buildTask([](int a, std::string b) {}, std::string{"hi"}).build();
 
         std::array<std::byte, 40> data{};
+        std::array<std::byte, 40> data2{};
 
         auto extTaskT = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
                             .external(data.data())
                             .build();
 
-        auto extTaskNonT = fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{
+        auto extTaskNonT = fn::ExternalTask<void(int) const, fn::Copyability::kCopyable, 40>{
             data.data(), [](int a, std::string b) {}, std::string{"hi"}};
         extTaskNonT.transferTo(data.data());
         extTaskNonT = extTaskNonT;
-        auto extTaskNonT2 =
-            fn::ExternalTask<void(int), fn::Copyability::kCopyable, 40>{std::move(extTaskNonT)};
+        auto extTaskNonT2 = fn::ExternalTask<void(int) const, fn::Copyability::kCopyable, 40>{
+            std::move(extTaskNonT)};
         if (extTaskNonT) {
             extTaskNonT(5);
         }
@@ -295,6 +296,10 @@ int main() {
         }
         extTaskNonT(4);
         auto extTaskNonT3 = fn::buildTask(std::move(extTaskNonT)).build();
+        auto extTaskNonT4 = fn::buildTask([](int a, std::string b) {}, std::string{"hi"})
+                                .external(data2.data())
+                                .build();
+        extTaskNonT4.swap(extTaskNonT3);
         // auto extTaskNonT3 = fn::ExternalTask<void(int), fn::Copyability::kCopyable,
         // 40>{std::move(taskNonT)};
     }
