@@ -1,3 +1,27 @@
+## v1.6.0 - December 2026
+### Added
+- Introduced External storage type for fn::Task, as fn::ExternalTask, allowing external buffer to be provided to a non-owning Task. This can be particularly useful for memory pools, homogeneous static buffer allocations, etc...
+Example:
+```cpp
+        std::array<std::byte, 40> data1{};
+        std::array<std::byte, 40> data2{};
+        auto extTask = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
+                           .external(data1.data())
+                           .build();
+        auto extTask2 = fn::buildTask([](int a, std::array<double, 3>) {}, std::array<double, 3>{})
+                            .external(data2.data())
+                            .build();
+        extTask = std::move(
+            extTask2);  // Moves payload allocated on data2 to data, no storage 'steal' happen
+        extTask2.moveWithStorage(
+            std::move(extTask));           // Moves with storage 'steal'. extTask2 now has 'data1'
+                                           // storage. extTask becomes invalid
+        extTask.transferTo(data2.data());  // Get new storage view
+        auto extTask3 = std::move(
+            extTask2);  // Move constructor, steals storage. extTask3 now has 'data1' storage.
+
+```
+
 ## v1.5.3 - November 2026
 ### Added
 - Added code documentation to factory builder and functions, as well as to `fn::Task` and `fn::NamedTask`

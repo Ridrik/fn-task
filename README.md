@@ -13,6 +13,7 @@ In addition, `fn::NamedTask` is the opposite: a typed callable. Its type is dire
 * Captures arguments thrown in following the inner callable, in an extensive and automatic way
 * Allows constness, referencing (&, &&) as well as `noexcept` qualifications to its signature, which are enforced in the way that the callable and captured arguments are used.
 * Extensive user-control: You control the inline buffer, heap-allowance, copiability, and even alignment.
+* Option for externally provided storage, such as via static buffers and memory pools.
 * Allows taking references, via its wrappers `fn::ref` and `fn::cref`, or globally through factory methods.
 * A dedicated and extensive factory build system, that deducts the type given the thrown arguments, and allows to easily toggle and select the settings (templates, that become part of the type) for the newly built task
 
@@ -29,7 +30,7 @@ include(FetchContent)
 FetchContent_Declare(
     task
     GIT_REPOSITORY [https://github.com/Ridrik/fn-task.git](https://github.com/Ridrik/fn-task.git)
-    GIT_TAG v1.5.3
+    GIT_TAG v1.6.0
 )
 FetchContent_MakeAvailable(task)
 
