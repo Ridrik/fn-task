@@ -20,6 +20,15 @@
 
 namespace fn {
 
+template <typename>
+struct IsRefWrapper : std::false_type {};
+
+template <typename T>
+struct IsRefWrapper<std::reference_wrapper<T>> : std::true_type {};
+
+template <typename T>
+static constexpr auto kIsRefWrapper = IsRefWrapper<T>::value;
+
 template <typename T>
     requires std::is_reference_v<T>
 struct CallArgTag {
@@ -35,44 +44,96 @@ struct CallArgTag {
 template <typename T, bool Invocable = false>
     requires(std::is_lvalue_reference_v<T>)
 struct BoundRefWrapTag {
-    std::remove_reference_t<T>* val;
+    using type = T;  // internally for tasks
 
-    using type = T;
+    using RefType = type;
+    using UnderlyingType = std::remove_reference_t<T>;
 
-    constexpr BoundRefWrapTag(T v) noexcept : val{&v} {}
+    UnderlyingType* val;
 
-    constexpr BoundRefWrapTag(const std::reference_wrapper<std::remove_reference_t<T>>& v) noexcept
+    constexpr BoundRefWrapTag(RefType v) noexcept : val{&v} {}
+
+    constexpr BoundRefWrapTag(const std::reference_wrapper<UnderlyingType>& v) noexcept
         : val{&v.get()} {}
 
-    constexpr operator T() const noexcept {
+    constexpr BoundRefWrapTag(
+        const std::reference_wrapper<std::remove_const_t<UnderlyingType>>& v) noexcept
+        requires(std::is_const_v<UnderlyingType>)
+        : val{&v.get()} {}
+
+    constexpr operator RefType() const noexcept {
         return *val;
     }
 
-    constexpr operator std::remove_reference_t<T>&&() const noexcept {
+    constexpr operator UnderlyingType&&() const noexcept {
         return std::move(*val);
     }
 
-    constexpr std::remove_reference_t<T>&& move() const&& noexcept {
+    constexpr UnderlyingType&& move() const&& noexcept {
         return std::move(*val);
     }
 
-    constexpr T get() const noexcept {
+    constexpr RefType get() const noexcept {
         return *val;
     }
 };
 
 enum class RefQualifier : std::uint8_t { kNone, kNonConst, kConst };
 
+/**
+ * @brief Wraps a given lvalue-reference (by itself or via std::reference_wrapper) into a
+ * copyable, implementation-defined wrapper containing such reference. This is particularly meant
+ * for Tasks, where the reference may then be called internally by any reference-compatible
+ * qualifier.
+ * @note The type is implementation defined and a means to an end - providing a copyable reference.
+ * Tasks will always unwrap it at the invocation call, meaning that it is impossible to use the
+ * wrapper directly as a given callable argument.
+ * @note This differs from std::reference_wrapper in that the latter is its own type, while
+ * this wrapper is a proxy that is later unwrapped. Notably,
+ * std::reference_wrapper<T> is not convertible to T&&, while decltype(fn::ref(std::declval<T&>()))
+ * is.
+ */
 constexpr auto ref(auto&& val) noexcept
-    requires(std::is_lvalue_reference_v<decltype(val)>)
+    requires(std::is_lvalue_reference_v<decltype(val)> ||
+             kIsRefWrapper<std::remove_cvref_t<decltype(val)>>)
 {
-    return BoundRefWrapTag<decltype(val)>{std::ref(val)};
+    if constexpr (kIsRefWrapper<std::remove_cvref_t<decltype(val)>>) {
+        using RefT = std::unwrap_reference_t<std::remove_cvref_t<decltype(val)>>;
+        static_assert(!std::is_const_v<std::remove_reference_t<RefT>>,
+                      "Cannot convert constant reference to reference. Use fn::cref instead.");
+        return BoundRefWrapTag<RefT>{val};
+    } else {
+        using RefT = decltype(val);
+        static_assert(!std::is_const_v<std::remove_reference_t<RefT>>,
+                      "Cannot convert constant reference to reference. Use fn::cref instead.");
+        return BoundRefWrapTag<RefT>{val};
+    }
 }
 
+/**
+ * @brief Wraps a given lvalue-reference (by itself or via std::reference_wrapper) into a
+ * copyable, implementation-defined wrapper containing the reference as constant. This is
+ * particularly meant for Tasks, where the reference may then be called internally by any
+ * reference-compatible qualifier.
+ * @note The type is implementation defined and a means to an end - providing a copyable reference.
+ * Tasks will always unwrap it at the invocation call, meaning that it is impossible to use the
+ * wrapper directly as a given callable argument.
+ * @note This differs from std::reference_wrapper in that the latter is its own type, while
+ * this wrapper is a proxy that is later unwrapped. Notably,
+ * std::reference_wrapper<T> is not convertible to T&&, while decltype(fn::cref(std::declval<T&>()))
+ * is.
+ */
 constexpr auto cref(auto&& val) noexcept
-    requires(std::is_lvalue_reference_v<decltype(val)>)
+    requires(std::is_lvalue_reference_v<decltype(val)> ||
+             kIsRefWrapper<std::remove_cvref_t<decltype(val)>>)
 {
-    return BoundRefWrapTag<const std::remove_cvref_t<decltype(val)>&>{std::cref(val)};
+    if constexpr (kIsRefWrapper<std::remove_cvref_t<decltype(val)>>) {
+        using RefT = std::unwrap_reference_t<std::remove_cvref_t<decltype(val)>>;
+        using ConstRefT = const std::remove_reference_t<RefT>&;
+        return BoundRefWrapTag<ConstRefT>{val};
+    } else {
+        return BoundRefWrapTag<const std::remove_cvref_t<decltype(val)>&>{val};
+    }
 }
 
 template <typename>
@@ -464,15 +525,6 @@ constexpr decltype(auto) forward_like_custom(const T& value) noexcept {  // NOLI
     return static_cast<
         std::conditional_t<std::is_lvalue_reference_v<Like>, Qualified&, Qualified&&>>(value);
 }
-
-template <typename>
-struct IsRefWrapper : std::false_type {};
-
-template <typename T>
-struct IsRefWrapper<std::reference_wrapper<T>> : std::true_type {};
-
-template <typename T>
-static constexpr auto kIsRefWrapper = IsRefWrapper<T>::value;
 
 template <typename>
 struct IsRefPayloadTuple : std::false_type {};
