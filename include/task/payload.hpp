@@ -153,7 +153,7 @@ struct UnwrapBoundRefWrap {
 template <typename T>
     requires(kIsBoundRefWrapper<std::remove_cvref_t<T>>)
 struct UnwrapBoundRefWrap<T> {
-    using type = typename std::remove_cvref_t<T>::type;
+    using type = std::remove_cvref_t<T>::type;
 };
 
 template <typename T>
@@ -249,7 +249,7 @@ struct UndoIfCallArg {
 template <typename T>
     requires IsCallArg<std::remove_cvref_t<T>>::value
 struct UndoIfCallArg<T> {
-    using type = typename std::remove_cvref_t<T>::type;
+    using type = std::remove_cvref_t<T>::type;
 };
 
 template <typename T>
@@ -292,14 +292,14 @@ struct invocable_combinator<F, TypeList<Tested...>, TypeList<T, Rest...>, Policy
 
         static constexpr bool kValid = RRef::kValid;
         static constexpr bool kNoThrow = RRef::kNoThrow;
-        using Selected = typename RRef::Selected;
+        using Selected = RRef::Selected;
     };
 
     template <bool NoThrow>
     struct Select<true, NoThrow> {
         static constexpr bool kValid = true;
         static constexpr bool kNoThrow = NoThrow;
-        using Selected = typename LRef::Selected;
+        using Selected = LRef::Selected;
     };
 
     using Result = Select<LRef::kValid, LRef::kNoThrow>;
@@ -307,7 +307,7 @@ struct invocable_combinator<F, TypeList<Tested...>, TypeList<T, Rest...>, Policy
    public:
     static constexpr bool kValid = Result::kValid;
     static constexpr bool kNoThrow = Result::kNoThrow;
-    using Selected = typename Result::Selected;
+    using Selected = Result::Selected;
 };
 
 template <typename F, typename... Tested, typename T, typename... Rest,
@@ -572,7 +572,7 @@ struct unwrap_reference_qualifiers<const std::reference_wrapper<T>&> {
 };
 
 template <typename T>
-using unwrap_reference_qualifiers_t = typename unwrap_reference_qualifiers<T>::type;
+using unwrap_reference_qualifiers_t = unwrap_reference_qualifiers<T>::type;
 
 template <>
 struct PayloadTuple<> {
@@ -1417,7 +1417,7 @@ struct AddRefWrapperToRef<T&, true, Invocable> {
 };
 
 template <typename T, bool Const, bool Invocable>
-using AddRefWrapperToRef_t = typename AddRefWrapperToRef<T, Const, Invocable>::Type;
+using AddRefWrapperToRef_t = AddRefWrapperToRef<T, Const, Invocable>::Type;
 
 template <typename F, typename... Args>
 using PayloadDecayed = PayloadImpl<std::decay_t<F>, std::decay_t<Args>...>;

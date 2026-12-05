@@ -804,7 +804,7 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
     using Signature = S;
     using traits = FunctionTraits<Signature>;
     static constexpr bool kMutable = !traits::kIsConst;
-    using R = typename traits::return_type;
+    using R = traits::return_type;
 
    private:
     Storage<align, size, t, Extended, Signature, ext> storage_;
@@ -1463,15 +1463,17 @@ struct Task : public InvokerBuilder<S, Task<S, cb, size, t, Extended, hp, align,
 };
 
 /** @brief a move-only fn::Task */
-template <typename Signature, InlineSize size = 16, Triviality t = Triviality::kNonTrivial,
-          HeapPolicy hp = HeapPolicy::kDisallow, Alignment alignment = alignof(std::max_align_t)>
+template <typename Signature, InlineSize size = kDefaultInlineBytes,
+          Triviality t = Triviality::kNonTrivial, HeapPolicy hp = HeapPolicy::kDisallow,
+          Alignment alignment = alignof(std::max_align_t)>
 using UniqueTask = Task<Signature, Copyability::kNonCopyable, size, t, false, hp, alignment>;
 
 /**
  * @brief A fn::Task that defers the storage of the erased payload to an external destination
  */
-template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
-          Triviality t = Triviality::kNonTrivial, Alignment alg = alignof(std::max_align_t)>
+template <typename Signature, Copyability cp = Copyability::kCopyable,
+          InlineSize size = kDefaultInlineBytes, Triviality t = Triviality::kNonTrivial,
+          Alignment alg = alignof(std::max_align_t)>
 using ExternalTask =
     Task<Signature, cp, size, t, false, HeapPolicy::kDisallow, alg, ExtStorage{true}>;
 
@@ -1535,8 +1537,8 @@ template <typename Signature, Copyability cp = Copyability::kCopyable,
 using SmallTask = Task8<Signature, cp, t, alg>;
 
 /** @brief a fn::Task of trivial payloads */
-template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
-          Alignment alg = alignof(std::max_align_t)>
+template <typename Signature, Copyability cp = Copyability::kCopyable,
+          InlineSize size = kDefaultInlineBytes, Alignment alg = alignof(std::max_align_t)>
 using TrivialTask =
     Task<Signature, cp, size, Triviality::kTrivial, false, HeapPolicy::kDisallow, alg>;
 
@@ -1555,13 +1557,14 @@ using StaticTrivialTask = TrivialTask<Signature, cp, 0>;
 
 /** @brief a fn::Task with heap enabled. Heap allocation is used if payload size exceeds inline
  * size. */
-template <typename Signature, Copyability cp = Copyability::kCopyable, InlineSize size = 16,
-          Alignment alg = alignof(std::max_align_t)>
+template <typename Signature, Copyability cp = Copyability::kCopyable,
+          InlineSize size = kDefaultInlineBytes, Alignment alg = alignof(std::max_align_t)>
 using FlexTask = Task<Signature, cp, size, Triviality::kNonTrivial, false, HeapPolicy::kAllow, alg>;
 
 /** @brief a move-only fn::Task with heap enabled. Heap allocation is used if payload size exceeds
  * inline size. */
-template <typename Signature, InlineSize size = 16, Alignment alg = alignof(std::max_align_t)>
+template <typename Signature, InlineSize size = kDefaultInlineBytes,
+          Alignment alg = alignof(std::max_align_t)>
 using UniqueFlexTask = FlexTask<Signature, Copyability::kNonCopyable, size, alg>;
 
 /** @brief a fn::Task with heap enabled and 8 bytes of Inline Storage. Heap allocation is used if
@@ -1573,7 +1576,7 @@ using FlexTask8 = FlexTask<Signature, cp, 8, alg>;
  * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,
           Alignment alg = alignof(std::max_align_t)>
-using FlexTask16 = FlexTask<Signature, cp, 16, alg>;
+using FlexTask16 = FlexTask<Signature, cp, kDefaultInlineBytes, alg>;
 /** @brief a fn::Task with heap enabled and 32 bytes of Inline Storage. Heap allocation is used if
  * payload size exceeds inline size. */
 template <typename Signature, Copyability cp = Copyability::kCopyable,

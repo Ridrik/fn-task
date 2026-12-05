@@ -307,7 +307,7 @@ template <auto F>
             typename FunctionTraits<std::decay_t<std::unwrap_reference_t<decltype(F)>>>::func_ptr>)
 FORCE_INLINE auto toFuncPtr() {
     return static_cast<
-        typename FunctionTraits<std::decay_t<std::unwrap_reference_t<decltype(F)>>>::func_ptr>(F);
+        FunctionTraits<std::decay_t<std::unwrap_reference_t<decltype(F)>>>::func_ptr>(F);
 }
 
 /**
@@ -398,7 +398,7 @@ template <auto settings = NamedDeductorSettings<>{}, typename F, typename BoundA
 FORCE_INLINE auto makeThisTask(F&& f, BoundArg&& arg)
     requires ErasableToPointer<decltype(arg)>
 {
-    using ptr = typename FunctionTraits<
+    using ptr = FunctionTraits<
         std::remove_reference_t<std::unwrap_reference_t<UnwrapBoundRefWrapT<F>>>>::func_ptr;
     return buildNamedTask<settings, ptr, void*>(std::forward<F>(f), std::forward<BoundArg>(arg))
         .build();
@@ -426,7 +426,7 @@ template <auto F, auto settings = NamedDeductorSettings<>{}, typename BoundArg>
 FORCE_INLINE auto makeThisTask(BoundArg&& arg)
     requires ErasableToPointer<decltype(arg)>
 {
-    using ptr = typename FunctionTraits<std::decay_t<std::unwrap_reference<decltype(F)>>>::func_ptr;
+    using ptr = FunctionTraits<std::decay_t<std::unwrap_reference<decltype(F)>>>::func_ptr;
     return buildNamedTask<settings, ptr, void*>(static_cast<ptr>(F), std::forward<BoundArg>(arg))
         .build();
 }

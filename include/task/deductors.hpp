@@ -36,7 +36,8 @@ struct Alignment {
         return bytes;
     }
 
-    std::size_t bytes{16};
+    static constexpr std::size_t kDefaultAlignment = alignof(std::max_align_t);
+    std::size_t bytes{kDefaultAlignment};
 };
 
 template <typename, Copyability cb = Copyability::kCopyable>
@@ -56,14 +57,16 @@ struct TrivialUse<Pl, Copyability::kNonCopyable> : std::true_type {};
 
 enum class ExtStorage : bool {};
 
+static constexpr std::size_t kDefaultInlineBytes{16};
+
 /**
  * @brief Type-erased Callable
  *
  */
-template <typename Signature, Copyability cb = Copyability::kCopyable, InlineSize size = 16,
-          Triviality t = Triviality::kTrivial, bool Extended = false,
-          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t),
-          ExtStorage ext = ExtStorage{false}>
+template <typename Signature, Copyability cb = Copyability::kCopyable,
+          InlineSize size = kDefaultInlineBytes, Triviality t = Triviality::kTrivial,
+          bool Extended = false, HeapPolicy hp = HeapPolicy::kDisallow,
+          Alignment align = alignof(std::max_align_t), ExtStorage ext = ExtStorage{false}>
 struct Task;
 
 template <typename T>
@@ -204,7 +207,7 @@ struct rebind_search<
                       std::tuple<CallArgs..., NextArg>, std::tuple<RemainingArgs...>,
                       std::tuple<NextBoundArg, RemainingBoundArgs...>,
                       IndicesHolder<nextBoundIdx, Is...>, curIdx + 1>>;
-    using type = typename Next::type;
+    using type = Next::type;
     using CallTuple = Next::CallTuple;
 };
 
@@ -212,8 +215,8 @@ template <typename AllTuple, typename BoundTuple, std::size_t... Is>
 struct rebind {  // NOLINT
     using searcher =
         rebind_search<std::tuple<>, std::tuple<>, AllTuple, BoundTuple, IndicesHolder<Is...>, 0>;
-    using type = typename searcher::type;
-    using CallTuple = typename searcher::CallTuple;
+    using type = searcher::type;
+    using CallTuple = searcher::CallTuple;
 };
 
 template <typename SelectedTuple, typename RemainingTuple, typename RemainingBoundTuple,
@@ -258,7 +261,7 @@ struct rebind_search_call_and_bound<
                                      std::tuple<RemainingArgs...>,
                                      std::tuple<NextBoundArg, RemainingBoundArgs...>,
                                      IndicesHolder<nextBoundIdx, Is...>, curIdx + 1>>;
-    using type = typename Next::type;
+    using type = Next::type;
 };
 
 template <typename CallTuple, typename BoundTuple, auto binder>
@@ -603,7 +606,7 @@ struct UpdateDeductor<newSettings, TaskTypeDeductor<settings, Ft, BoundArgs...>>
 };
 
 template <auto newSettings, typename OldDeductor>
-using UpdateDeductorT = typename UpdateDeductor<newSettings, OldDeductor>::type;
+using UpdateDeductorT = UpdateDeductor<newSettings, OldDeductor>::type;
 
 template <typename RequestedSig, std::size_t... Is, DeductorSettings<RequestedSig, Is...> settings,
           typename Ft, typename... BoundArgs>
@@ -822,9 +825,6 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
 
     template <typename Sig = Signature>
     using NamedType = NamedTask<Sig, settings.binding, Ft, BoundArgs...>;
-
-    template <typename Sig = Signature, InlineSize size = 16>
-    using HeapType = Task<Sig, kCopyable, size, kTriviality, false, HeapPolicy::kAllow, kAlignment>;
 
     template <typename NewSignature>
     static consteval auto withSignature() noexcept {}
