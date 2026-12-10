@@ -55,6 +55,14 @@ template <typename Pl>
     requires(std::is_trivially_move_constructible_v<Pl> && std::is_trivially_destructible_v<Pl>)
 struct TrivialUse<Pl, Copyability::kNonCopyable> : std::true_type {};
 
+/**
+ * @brief Strong type boolean indicator for Extended pointer/management implementation for fn::Task.
+ */
+enum class ExtendedImpl : bool {};
+
+/**
+ * @brief Strong type boolean indicator for External Storage usage on a fn::Task.
+ */
 enum class ExtStorage : bool {};
 
 static constexpr std::size_t kDefaultInlineBytes{16};
@@ -63,16 +71,16 @@ static constexpr std::size_t kDefaultInlineBytes{16};
  * @brief Type-erased Callable
  *
  */
-template <typename Signature, Copyability cb = Copyability::kCopyable,
-          InlineSize size = kDefaultInlineBytes, Triviality t = Triviality::kTrivial,
-          bool Extended = false, HeapPolicy hp = HeapPolicy::kDisallow,
-          Alignment align = alignof(std::max_align_t), ExtStorage ext = ExtStorage{false}>
+template <typename Signature, Copyability cb = Copyability::kCopyable, InlineSize size = 16,
+          Triviality t = Triviality::kTrivial, ExtendedImpl Extended = ExtendedImpl{false},
+          HeapPolicy hp = HeapPolicy::kDisallow, Alignment align = alignof(std::max_align_t),
+          ExtStorage ext = ExtStorage{false}>
 struct Task;
 
 template <typename T>
 struct IsTask : std::false_type {};
 
-template <typename Signature, Copyability cb, InlineSize size, Triviality t, bool Extended,
+template <typename Signature, Copyability cb, InlineSize size, Triviality t, ExtendedImpl Extended,
           HeapPolicy hp, Alignment align, ExtStorage ext>
 struct IsTask<Task<Signature, cb, size, t, Extended, hp, align, ext>> : std::true_type {};
 
@@ -817,7 +825,7 @@ struct TaskTypeDeductor<settings, Ft, BoundArgs...> {
                                      kTrivialValid && kAlignmentValid && kSizeValid;
     static constexpr ExtStorage kExternalStorage =
         kIsPayloadAnExternalTask ? ExtStorage{true} : settings.extSt;
-    static constexpr auto kExtendedMode{false};
+    static constexpr auto kExtendedMode{ExtendedImpl{false}};
 
     template <typename Sig = Signature>
     using Type = Task<Sig, kCopyable, kSize, kTriviality, kExtendedMode, kHeapPolicy, kAlignment,

@@ -70,11 +70,12 @@ fn::Task32<std::uint64_t() const> giveTaskWithCapture(int i) {
     }
 }
 
-fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial, true>
-giveTaskWithCaptureExt(int i) {
+fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial,
+         fn::ExtendedImpl{true}>
+    giveTaskWithCaptureExt(int i) {
     static std::shared_ptr<int> p{std::make_shared<int>(0)};
     using R = fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial,
-                       true>;
+                       fn::ExtendedImpl{true}>;
     switch (i) {
         case 0:
             return R{[](const std::shared_ptr<int>& ptr) -> std::uint64_t { return *ptr; }, p};
@@ -139,13 +140,14 @@ fn::FlexTask<std::uint64_t() const> giveFlexTaskWithMoreCapture(int i) {
     }
 }
 
-fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial, true>
-giveTaskWithMoreCaptureExt(int i) {
+fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial,
+         fn::ExtendedImpl{true}>
+    giveTaskWithMoreCaptureExt(int i) {
     static std::shared_ptr<int> p{std::make_shared<int>(0)};
     void* node{nullptr};
     std::string_view strView{"hello"};
     using F = fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial,
-                       true>;
+                       fn::ExtendedImpl{true}>;
     switch (i) {
         case 0:
             return F{[](const std::shared_ptr<int>& ptr, void* n,
@@ -202,12 +204,13 @@ auto giveStaticTaskWithMoreCaptureExt() {
     static std::shared_ptr<int> p{std::make_shared<int>(0)};
     void* node{nullptr};
     std::string_view strView{"hello"};
-    static auto f = fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64,
-                             fn::Triviality::kNonTrivial, false, fn::HeapPolicy::kAllow>{
-        [](const std::shared_ptr<int>& ptr, void* n, std::string_view s) -> std::uint64_t {
-            return *ptr + 1 + s.size() + static_cast<std::uint64_t>(n != nullptr);
-        },
-        p, node, strView};
+    static auto f =
+        fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial,
+                 fn::ExtendedImpl{false}, fn::HeapPolicy::kAllow>{
+            [](const std::shared_ptr<int>& ptr, void* n, std::string_view s) -> std::uint64_t {
+                return *ptr + 1 + s.size() + static_cast<std::uint64_t>(n != nullptr);
+            },
+            p, node, strView};
     return f;
 }
 
@@ -457,8 +460,6 @@ void doBenchFunctionsFetchAndRun() {
         "std::function - fetching static function and running it (no captures)", b);
 }
 
-constexpr auto kInterval = std::chrono::milliseconds(1);
-
 void doBenchFunctionsJustRun() {
     ankerl::nanobench::Bench b;
     srand(time(nullptr));
@@ -474,9 +475,11 @@ void doBenchFunctionsJustRun() {
     fn::Task64<std::uint64_t() const> task2 = giveTaskWithMoreCapture(0);
     const auto flexTask = giveFlexTaskWithMoreCapture(0);
     fn::TrivialTask64<std::uint64_t() const> task3 = giveTask(0);
-    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial, true>
+    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial,
+             fn::ExtendedImpl{true}>
         task4 = giveTaskWithCaptureExt(0);
-    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial, true>
+    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial,
+             fn::ExtendedImpl{true}>
         task5 = giveTaskWithMoreCaptureExt(0);
     b.run("std::function that captures std::shared_ptr, node pointer and string view",
           [&] { ankerl::nanobench::doNotOptimizeAway(f1()); });
@@ -534,9 +537,11 @@ void doBenchFunctions() {
     fn::Task32<std::uint64_t() const> task1;
     fn::Task64<std::uint64_t() const> task2;
     fn::TrivialTask64<std::uint64_t() const> task3;
-    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial, true>
+    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 32, fn::Triviality::kNonTrivial,
+             fn::ExtendedImpl{true}>
         task4;
-    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial, true>
+    fn::Task<std::uint64_t(), fn::Copyability::kCopyable, 64, fn::Triviality::kNonTrivial,
+             fn::ExtendedImpl{true}>
         task5;
     b.run("std::function that captures std::shared_ptr, node pointer and string view",
           [&] { ankerl::nanobench::doNotOptimizeAway(f1 = giveFuncWithMoreCapture(rand() % 3)); });

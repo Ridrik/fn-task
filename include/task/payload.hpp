@@ -1223,15 +1223,6 @@ struct PayloadTupleGetter<0, T, Ts...> {
     static constexpr const RefWrapToRef<T>::Type& get(const PayloadTuple<T, Ts...>& tuple) {
         return tuple.head;
     }
-
-    static constexpr RefWrapToRef<T>::Type& getWrapToRef(PayloadTuple<T, Ts...>& tuple) {
-        return tuple.head;
-    }
-
-    static constexpr const RefWrapToRef<T>::Type& getWrapToRef(
-        const PayloadTuple<T, Ts...>& tuple) {
-        return tuple.head;
-    }
 };
 
 template <std::size_t I, typename T, typename... Ts>
@@ -1243,14 +1234,6 @@ struct PayloadTupleGetter<I, T, Ts...> {
 
     static constexpr decltype(auto) get(const PayloadTuple<T, Ts...>& tuple) {
         return PayloadTupleGetter<I - 1, Ts...>::get(tuple.tail);
-    }
-
-    static constexpr decltype(auto) getWrapToRef(PayloadTuple<T, Ts...>& tuple) {
-        return PayloadTupleGetter<I - 1, Ts...>::getWrapToRef(tuple.tail);
-    }
-
-    static constexpr decltype(auto) getWrapToRef(const PayloadTuple<T, Ts...>& tuple) {
-        return PayloadTupleGetter<I - 1, Ts...>::getWrapToRef(tuple.tail);
     }
 };
 
