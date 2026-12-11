@@ -1,3 +1,10 @@
+## v1.6.1 - December 2026
+### Added
+- `fn::ref`/`fn::cref` can now be constructed directly with `std::reference_wrapper` objects.
+### Updated
+- Added strong type boolean to the extended implementation template option
+- Small code clarity fixes/additions
+
 ## v1.6.0 - December 2026
 ### Added
 - Introduced External storage type for fn::Task, as fn::ExternalTask, allowing external buffer to be provided to a non-owning Task. This can be particularly useful for memory pools, homogeneous static buffer allocations, etc...
